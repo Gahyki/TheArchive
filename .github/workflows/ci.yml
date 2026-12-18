@@ -1,0 +1,111 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  leaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Leak guard
+        run: bash scripts/check-no-leaks.sh .
+      - name: Leak guard tests
+        run: bash scripts/check-no-leaks.test.sh
+      - name: Dev script helper tests
+        run: bash scripts/dev-lib.test.sh
+      - name: Built app path check tests
+        run: bash scripts/check-web-build.test.sh
+
+  kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      # A throwaway Postgres on the runner's loopback only, so no password is needed or stored.
+      postgres:
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      ARCHIVE_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25.0.5"
+          cache: gradle
+      # Dependency verification (gradle/verification-metadata.xml) runs on every resolve, so a
+      # swapped artifact fails here. Database tests fail rather than skip when the URL is missing.
+      - name: Build and test
+        run: ./gradlew --no-daemon build
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci --no-audit
+      - name: Generated types match the specs
+        run: npm run contract:check
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - name: The built app holds no local path
+        run: bash scripts/check-web-build.sh dist
+      - name: Unit tests
+        run: npm test
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: UI tests (mock api and store)
+        env:
+          CI: "1"
+        run: npm run test:ui
+
+  # On GraalVM: the sha256 pins, then the api's Dockerfile.
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          distribution: graalvm-community
+          java-version: "25.0.2"
+          cache: gradle
+      # A signature alone passes an artifact with no sha256 pin. The dry run lists every
+      # artifact's sha256, the native image's too with -Pnative, so a difference is one that isn't pinned.
+      - name: Every dependency is pinned by sha256
+        run: |
+          ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help
+          cmp gradle/verification-metadata.dryrun.xml gradle/verification-metadata.xml
+      - name: The api's image starts, answers health and refuses sign-in
+        run: bash scripts/api-image.sh ci 8630
