@@ -25,20 +25,30 @@ read_env_file() {
   done < "$file"
 }
 
-# The api's secrets: the web never gets them, from .env or from the shell.
+# The api's secrets: the store and the web never get them, from .env or from the shell.
 API_SECRETS=(ARCHIVE_GRANT_PRIVATE_KEY DATABASE_URL ARCHIVE_DEV_ACCOUNT)
 
+is_api_secret() {
+  local name
+  for name in "${API_SECRETS[@]}"; do
+    [ "$1" = "$name" ] && return 0
+  done
+  return 1
+}
+
 # split_env: ENV_FILE into what each process gets, leaving out names the shell already set
-# (the shell wins, as with dotenv). API_ENV: all of it. WEB_ENV: only the listen address, the
-# ports and the store's URL.
+# (the shell wins, as with dotenv). API_ENV: all of it. STORE_ENV: none of the api's secrets.
+# WEB_ENV: only the listen address, the ports and the store's URL.
 split_env() {
   local pair key
   API_ENV=()
+  STORE_ENV=()
   WEB_ENV=()
   for pair in ${ENV_FILE[@]+"${ENV_FILE[@]}"}; do
     key=${pair%%=*}
     printenv "$key" > /dev/null 2>&1 && continue
     API_ENV+=("$pair")
+    is_api_secret "$key" || STORE_ENV+=("$pair")
     case "$key" in
       HOST | ARCHIVE_WEB_PORT | ARCHIVE_API_PORT | ARCHIVE_STORE_PORT | ARCHIVE_STORE_URL) WEB_ENV+=("$pair") ;;
     esac

@@ -9,6 +9,8 @@ COPY gradle gradle
 COPY grant grant
 COPY openapi openapi
 COPY api api
+# settings.gradle.kts names the store too; its build file is enough to configure it.
+COPY store/build.gradle.kts store/build.gradle.kts
 RUN ./gradlew --no-daemon -q -Pnative :api:nativeCompile
 
 # The image links glibc and zlib from the system; Debian slim has both (distroless base has no zlib).

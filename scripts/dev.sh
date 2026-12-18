@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Usage: scripts/dev.sh [--preview]
-# Runs the api and the web app locally from .env (see .env.example), both on 127.0.0.1
-# unless HOST says otherwise. The api needs DATABASE_URL (a local Postgres). .env is read
-# as KEY=VALUE lines, never run. The web never gets the api's secrets. Ctrl-C stops both;
-# so does either one stopping.
+# Runs the store, the api and the web app locally from .env (see .env.example), all on
+# 127.0.0.1 unless HOST says otherwise. The api needs DATABASE_URL (a local Postgres).
+# .env is read as KEY=VALUE lines, never run. The store and the web never get the api's
+# secrets. Ctrl-C stops all three; so does any one of them stopping.
 # The web is Vite's dev server, which shows local paths; with --preview it is the built app
 # instead (vite build, checked for local paths, then vite preview), on the same port and proxy.
 set -euo pipefail
@@ -24,7 +24,7 @@ split_env
 drop=()
 for name in "${API_SECRETS[@]}"; do drop+=(-u "$name"); done
 
-./gradlew --no-daemon -q :api:bootJar
+./gradlew --no-daemon -q :api:bootJar :store:bootJar
 web=(npx vite)
 if [ "$WEB_MODE" = preview ]; then
   env "${drop[@]}" ${WEB_ENV[@]+"${WEB_ENV[@]}"} npx vite build
@@ -33,6 +33,8 @@ if [ "$WEB_MODE" = preview ]; then
 fi
 pids=()
 trap 'kill ${pids[@]+"${pids[@]}"} 2> /dev/null; wait' EXIT INT TERM
+env "${drop[@]}" ${STORE_ENV[@]+"${STORE_ENV[@]}"} java -jar store/build/libs/archive-store.jar &
+pids+=($!)
 env ${API_ENV[@]+"${API_ENV[@]}"} java -jar api/build/libs/archive-api.jar &
 pids+=($!)
 env "${drop[@]}" ${WEB_ENV[@]+"${WEB_ENV[@]}"} "${web[@]}" &

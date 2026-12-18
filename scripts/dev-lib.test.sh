@@ -56,6 +56,8 @@ expect "a line that isn't a pair is named by number, never by its text" "$warnin
 unset HOST ARCHIVE_WEB_PORT
 split_env
 expect "the api gets everything" "${#API_ENV[@]}" "7"
+expect "the store never gets the api's secrets" "$(joined "${STORE_ENV[@]}")" \
+  "HOST=127.0.0.1|ARCHIVE_STORE_URL=http://127.0.0.1:4302|ARCHIVE_STORE_DATA_DIR=\$(touch $marker)|ARCHIVE_WEB_PORT=4300"
 expect "the web gets only the address, ports and the store's URL" "$(joined "${WEB_ENV[@]}")" \
   "HOST=127.0.0.1|ARCHIVE_STORE_URL=http://127.0.0.1:4302|ARCHIVE_WEB_PORT=4300"
 

@@ -8,6 +8,7 @@
 !grant/
 !openapi/
 !api/
+!store/build.gradle.kts
 **/build/
 **/.gradle/
 **/.kotlin/
