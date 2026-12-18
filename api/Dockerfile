@@ -1,0 +1,22 @@
+# The api as a GraalVM native image, for Vercel's Container runtime later (nothing is deployed from
+# here). Build from the repo's root: docker build -f api/Dockerfile -t archive-api .
+# The build checks every dependency against gradle/verification-metadata.xml, as the normal one does.
+
+FROM ghcr.io/graalvm/native-image-community:25.0.2@sha256:0d936f32bb8acb5bc60c41b33e05f064d7a6aaf36b726538296c54949bd4a3c0 AS build
+WORKDIR /src
+COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY gradle gradle
+COPY grant grant
+COPY openapi openapi
+COPY api api
+RUN ./gradlew --no-daemon -q -Pnative :api:nativeCompile
+
+# The image links glibc and zlib from the system; Debian slim has both (distroless base has no zlib).
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+COPY --from=build /src/api/build/native/nativeCompile/ /app/
+USER 65532:65532
+# The api listens on 127.0.0.1 unless HOST is set, so this image answers nobody outside itself until
+# the deploy sets HOST (and real sign-in, DATABASE_URL and the grant key) on purpose.
+ENV ARCHIVE_API_PORT=8080
+EXPOSE 8080
+ENTRYPOINT ["/app/archive-api"]

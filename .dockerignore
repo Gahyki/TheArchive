@@ -1,0 +1,16 @@
+# Only what api/Dockerfile copies; never .env, keys, node_modules or build output.
+*
+!gradlew
+!settings.gradle.kts
+!build.gradle.kts
+!gradle.properties
+!gradle/
+!grant/
+!openapi/
+!api/
+**/build/
+**/.gradle/
+**/.kotlin/
+**/*.pem
+**/.env
+**/.env.*
