@@ -89,8 +89,8 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "desktop", testIgnore: "e2e/**", use: { ...desktop } },
-    { name: "phone", testIgnore: "e2e/**", use: { ...devices["Pixel 7"] } },
+    { name: "desktop", testIgnore: ["e2e/**", "e2e-theweb/**"], use: { ...desktop } },
+    { name: "phone", testIgnore: ["e2e/**", "e2e-theweb/**"], use: { ...devices["Pixel 7"] } },
     // The real web, api, store and Postgres together, no mocks.
     { name: "e2e", testMatch: "e2e/**/*.spec.ts", testIgnore: ["e2e/status.spec.ts", "e2e/pdf.spec.ts"], use: { ...desktop } },
     { name: "e2e-pdf", testMatch: "e2e/pdf.spec.ts", use: { ...desktop, ...fullChromium } },
