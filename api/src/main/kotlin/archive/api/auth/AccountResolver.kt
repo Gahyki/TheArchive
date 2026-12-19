@@ -3,15 +3,27 @@ package archive.api.auth
 import archive.api.contract.Account
 import jakarta.servlet.http.HttpServletRequest
 
-/** Who is calling. Whether Archive admits that account is AccessPolicy.admits, not this. */
+/**
+ * Who is calling. Whether Archive admits that account is AccessPolicy.admits, not this.
+ * cookies: Set-Cookie values the answer carries, whatever it is (a session read again, a cleared one).
+ */
 sealed interface Resolution {
-    data class SignedIn(val account: Account) : Resolution
+    val cookies: List<String>
 
-    data class Refused(val reason: Refusal) : Resolution
+    data class SignedIn(val account: Account, override val cookies: List<String> = emptyList()) : Resolution {
+        override fun toString() = "SignedIn(account=$account, cookies=${cookies.size})"
+    }
+
+    data class Refused(val reason: Refusal, override val cookies: List<String> = emptyList()) : Resolution {
+        override fun toString() = "Refused(reason=$reason, cookies=${cookies.size})"
+    }
 }
 
-/** NOT_LOOPBACK: local sign-in is on, but the request didn't come straight from this machine. */
-enum class Refusal { NOT_CONFIGURED, NO_CREDENTIALS, NOT_LOOPBACK }
+/**
+ * NOT_LOOPBACK: local sign-in is on, but the request didn't come straight from this machine.
+ * SESSION_ENDED: the session cookie is bad or past its 24 hours, or reading the role again said no.
+ */
+enum class Refusal { NOT_CONFIGURED, NO_CREDENTIALS, NOT_LOOPBACK, SESSION_ENDED }
 
 /**
  * The one sign-in seam, picked in AuthConfig. Today: refuse everyone

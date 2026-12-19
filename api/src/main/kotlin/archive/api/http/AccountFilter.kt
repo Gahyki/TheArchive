@@ -21,10 +21,14 @@ class AccountAuthentication(val account: Account) : AbstractAuthenticationToken(
     override fun getPrincipal(): Any = account
 }
 
-/** Asks the AccountResolver who is calling and records the answer for the authorization rules. */
+/**
+ * Asks the AccountResolver who is calling and records the answer for the authorization rules. Its cookies go
+ * on the answer before anything else runs, so an error answer keeps them too (ErrorWriter resets only the body).
+ */
 class AccountFilter(private val resolver: AccountResolver) : OncePerRequestFilter() {
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val resolution = resolver.resolve(request)
+        resolution.cookies.forEach { response.addHeader("Set-Cookie", it) }
         if (resolution is Resolution.SignedIn) {
             val context = SecurityContextHolder.createEmptyContext()
             context.authentication = AccountAuthentication(resolution.account)
