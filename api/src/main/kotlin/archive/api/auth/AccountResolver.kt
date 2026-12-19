@@ -49,7 +49,4 @@ object SignInRoutes {
     const val SIGN_OUT = "/api/auth/sign-out"
 
     val PUBLIC_PATHS: List<String> = listOf(START, CALLBACK, SIGN_OUT)
-
-    /** The path as routes see it (decoded), or as sent. */
-    fun isSignInRoute(request: HttpServletRequest): Boolean = request.servletPath in PUBLIC_PATHS || request.requestURI in PUBLIC_PATHS
 }

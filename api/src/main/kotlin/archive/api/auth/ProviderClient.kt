@@ -34,10 +34,12 @@ class ProviderException(
     message: String,
     val transient: Boolean,
     /**
-     * The provider refused the code or token sent, not the client: invalid_grant
-     * from the token endpoint (a used or expired code, a revoked or expired
-     * refresh token) or 401 from userinfo. That is how sessions end, so it isn't
-     * logged; any other no is the setup's, and is.
+     * The provider refused the code or refresh token sent, not the client:
+     * invalid_grant from the token endpoint (a used or expired code, a revoked
+     * or expired refresh token). That is how a used code or an ended session
+     * shows, so it isn't logged; any other no is the setup's or the
+     * provider's, and is. A 401 from userinfo is logged too: it comes right
+     * after a refresh that worked, and an ended session fails at the refresh.
      */
     val tokenRefused: Boolean = false,
     cause: Throwable? = null,
@@ -245,7 +247,7 @@ class ProviderClient(
             null
         }
         val transient = answer.status in 500..599 || answer.status == 429
-        val tokenRefused = (call == Call.TOKEN && error == "invalid_grant") || (call == Call.USERINFO && answer.status == 401)
+        val tokenRefused = call == Call.TOKEN && error == "invalid_grant"
         val code = error?.let { " ($it)" }.orEmpty()
         throw ProviderException("The provider answered ${answer.status}$code to ${call.what}.", transient, tokenRefused)
     }
@@ -315,13 +317,14 @@ class ProviderClient(
 
         /** RFC 6750's b64token, the form a Bearer header carries. */
         private val TOKEN = Regex("^[A-Za-z0-9._~+/-]+=*$")
-        /** The standard OAuth error codes, the only ones a log line names. */
+        /** The standard error codes, the only ones a log line names: RFC 6749's, 6750's and 7009's, and OpenID Connect Core's. */
         val OAUTH_ERRORS = setOf(
             "invalid_request",
             "invalid_client",
             "invalid_grant",
             "unauthorized_client",
             "unsupported_grant_type",
+            "unsupported_response_type",
             "invalid_scope",
             "invalid_token",
             "insufficient_scope",
@@ -329,6 +332,15 @@ class ProviderClient(
             "access_denied",
             "server_error",
             "temporarily_unavailable",
+            "interaction_required",
+            "login_required",
+            "account_selection_required",
+            "consent_required",
+            "invalid_request_uri",
+            "invalid_request_object",
+            "request_not_supported",
+            "request_uri_not_supported",
+            "registration_not_supported",
         )
 
         fun httpClient(): HttpClient = HttpClient.newBuilder()

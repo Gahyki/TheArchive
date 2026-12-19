@@ -711,14 +711,16 @@ never checked, and only a verified one is taken (TheWeb sends
 `email_verified` true for every account it admits). The cookies' payloads and
 the provider's answers are JSON trees, never classes Jackson reflects on, so
 `JsonShapeHints` needs nothing for them. Sign-in's log lines are fixed
-sentences, with the provider's OAuth error code when it is a standard one:
-never a code, a state, a token, a cookie or a secret. A failed call to the
-provider is a WARN, but for a refused code or token (`invalid_grant` from the
-token endpoint, 401 from userinfo), which is how a used code or an ended
-session shows; so a wrong client secret shows as "The provider answered 401
-(invalid_client) to the token request." A standard error the provider sends
-the browser back with, once the state checks out, is a WARN too, but for
-`access_denied` (the account refused).
+sentences, with the provider's error code when it is a standard one (RFC
+6749's, 6750's and 7009's, and OpenID Connect Core's): never a code, a
+state, a token, a cookie or a secret. A failed call to the provider is a
+WARN, but for `invalid_grant` from the token endpoint (a refused code or
+refresh token), which is how a used code or an ended session shows; so a
+wrong client secret shows as "The provider answered 401 (invalid_client) to
+the token request." A 401 from userinfo is a WARN too: it comes right after
+a refresh that worked, and an ended session fails at the refresh. A standard
+error the provider sends the browser back with, once the state checks out,
+is a WARN too, but for `access_denied` (the account refused).
 
 The web: Sign in is a link to the start route (`web/src/auth.ts`). The
 callback's `#sign-in=failed` or `#sign-in=unavailable` is read once at load,

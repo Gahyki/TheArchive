@@ -84,11 +84,10 @@ class OidcSettings(
             require(URI(redirectUrl).let { "${it.scheme}://${it.rawAuthority}" } in webOrigins) {
                 "$REDIRECT_URL_ENV must be on one of the origins in ARCHIVE_WEB_ORIGINS."
             }
-            val sessionValue = needed(SESSION_SECRET_ENV)
-            val sessionSecret = requireNotNull(decodeSecret(sessionValue)) {
+            val sessionSecret = requireNotNull(decodeSecret(needed(SESSION_SECRET_ENV))) {
                 "$SESSION_SECRET_ENV must be base64 or base64url of $MIN_SESSION_SECRET_BYTES or more random bytes."
             }
-            require(sessionValue != clientSecret && !sessionSecret.contentEquals(decodeSecret(clientSecret))) {
+            require(!sessionSecret.contentEquals(decodeSecret(clientSecret))) {
                 "$SESSION_SECRET_ENV must differ from $CLIENT_SECRET_ENV."
             }
             return OidcSettings(issuer, clientId, clientSecret, redirectUrl, sessionSecret)

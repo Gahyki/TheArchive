@@ -113,10 +113,9 @@ class OidcResolverTest {
     }
 
     @Test
-    fun `a clear no ends the session at once, clears its cookie and logs nothing - invalid_grant, userinfo refused, another sub, a member, claims that don't fit`() {
+    fun `a clear no ends the session at once, clears its cookie and logs nothing - invalid_grant, another sub, a member, claims that don't fit`() {
         val cases: List<Pair<String, (FakeProvider) -> Unit>> = listOf(
             "invalid_grant" to { p -> p.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant")) } },
-            "userinfo 401" to { p -> p.on(USERINFO) { exchange, _ -> answer(exchange, 401, null) } },
             "another sub" to { p -> p.userinfo += ("sub" to "user_456") },
             "a member" to { p -> p.userinfo += ("role" to "member") },
             "an unknown role" to { p -> p.userinfo += ("role" to "admin") },
@@ -146,6 +145,9 @@ class OidcResolverTest {
             },
             Triple("a token endpoint that isn't there", " answered 404 to the token request") { p ->
                 p.on(TOKEN) { exchange, _ -> answer(exchange, 404, mapOf("error" to mapOf("code" to "not_found"))) }
+            },
+            Triple("userinfo refusing the access token the refresh just gave", " answered 401 (invalid_token) to the userinfo request") { p ->
+                p.on(USERINFO) { exchange, _ -> answer(exchange, 401, mapOf("error" to "invalid_token")) }
             },
             Triple("userinfo forbidden", " answered 403 (insufficient_scope) to the userinfo request") { p ->
                 p.on(USERINFO) { exchange, _ -> answer(exchange, 403, mapOf("error" to "insufficient_scope")) }

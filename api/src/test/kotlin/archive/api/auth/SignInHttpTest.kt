@@ -207,14 +207,18 @@ class SignInHttpTest : OidcHttpTest() {
         val start = output.all.length
         fun sentBack(error: String, started: Started = start(), state: String = started.state) =
             assertFailed(callback("error=$error&code=fake-code-1&state=${encode(state)}&iss=${encode(provider.issuer)}", started.cookie))
-        sentBack("temporarily_unavailable")
+        val standard = listOf(
+            "invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope", "server_error", "temporarily_unavailable",
+            "interaction_required", "login_required", "account_selection_required", "consent_required", "invalid_request_uri",
+            "invalid_request_object", "request_not_supported", "request_uri_not_supported", "registration_not_supported",
+        )
+        standard.forEach { sentBack(it) }
         sentBack("server_error", state = start().state)
         sentBack("access_denied")
-        sentBack("login_required")
         sentBack("fake-error")
         val warnings = OddRequests.warnings(output.all.substring(start))
-        assertEquals(1, warnings.size, warnings.toString())
-        assertTrue("Sign-in failed: the provider sent back temporarily_unavailable." in warnings.single(), warnings.toString())
+        assertEquals(standard.size, warnings.size, warnings.toString())
+        standard.zip(warnings).forEach { (error, line) -> assertTrue(line.endsWith("Sign-in failed: the provider sent back $error."), line) }
         assertEquals(0, provider.count(TOKEN))
     }
 

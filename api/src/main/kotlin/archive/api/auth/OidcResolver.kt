@@ -22,11 +22,11 @@ import java.util.concurrent.TimeUnit
  * ends the session at once; no answer, a timeout, a 5xx or a 429 gets one
  * more try (one for the whole read, refresh and userinfo together), all
  * within 10 s, then ends it too. Every failed call is logged but a refused
- * token. A session read again carries a new cookie (the new refresh token,
- * the time of this read). Parallel requests with the same cookie share one
- * read on this instance. The sign-in routes never read again: sign-out
- * revokes the token the cookie holds. An ended or bad session is refused,
- * and its cookie cleared.
+ * refresh token (invalid_grant). A session read again carries a new cookie
+ * (the new refresh token, the time of this read). Parallel requests with the
+ * same cookie share one read on this instance. The sign-in routes never read
+ * again: sign-out revokes the token the cookie holds. An ended or bad
+ * session is refused, and its cookie cleared.
  */
 class OidcResolver(
     private val client: OidcClient,
@@ -38,7 +38,7 @@ class OidcResolver(
     private val flights = ConcurrentHashMap<String, Flight>()
 
     override fun resolve(request: HttpServletRequest): Resolution {
-        if (SignInRoutes.isSignInRoute(request)) {
+        if (request.servletPath in SignInRoutes.PUBLIC_PATHS) {
             return Resolution.Refused(Refusal.NO_CREDENTIALS)
         }
         val values = Cookies.values(request, client.session.name)

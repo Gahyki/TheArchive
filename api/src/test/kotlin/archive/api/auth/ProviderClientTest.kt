@@ -157,7 +157,7 @@ class ProviderClientTest {
     }
 
     @Test
-    fun `a refusal is a clear no, with the standard OAuth error code when there is one, and only a refused token is the session's`() {
+    fun `a refusal is a clear no, with the standard OAuth error code when there is one, and only invalid_grant from the token endpoint is the session's`() {
         withProvider { provider, client ->
             provider.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant", "error_description" to "fake-refresh-token used")) }
             val grant = refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }
@@ -179,7 +179,7 @@ class ProviderClientTest {
                 answer(exchange, 401, null)
             }
             val userinfo = refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }
-            assertEquals(listOf("The provider answered 401 to the userinfo request.", true), listOf(userinfo.message, userinfo.tokenRefused))
+            assertEquals(listOf("The provider answered 401 to the userinfo request.", false), listOf(userinfo.message, userinfo.tokenRefused))
             provider.on(USERINFO) { exchange, _ -> answer(exchange, 403, mapOf("error" to "insufficient_scope")) }
             assertFalse(refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }.tokenRefused)
             provider.on(REVOKE) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant")) }

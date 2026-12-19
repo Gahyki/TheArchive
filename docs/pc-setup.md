@@ -365,6 +365,10 @@ Sign-in, in a browser:
   the provider sent back temporarily_unavailable.` means app.gahyki.com
   couldn't check the account (as when its database is down) or had too many
   sign-ins from one address in a few seconds (its own log doesn't show that).
+- When Archive sessions keep ending at their 5-minute read while
+  app.gahyki.com's go on, read the api's log: `A session ended because
+  reading its role again failed:` names the call and what the provider
+  answered (a session ended at app.gahyki.com leaves no line).
 
 If the first start fails:
 
