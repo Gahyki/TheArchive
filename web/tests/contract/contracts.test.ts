@@ -17,12 +17,17 @@ test("route tables: one route per method and path, all api routes under /api/", 
   assert.equal(new Set(storeKeys).size, storeKeys.length);
 });
 
-test("state-changing api routes all need an account", () => {
+test("state-changing api routes all need an account, but sign-out, which anyone may send", () => {
   for (const route of Object.values(apiRoutes)) {
     if (route.method !== "GET") {
-      assert.equal(route.auth, "account", `${route.method} ${route.path}`);
+      assert.equal(route.auth, route.path === "/api/auth/sign-out" ? "sign-in" : "account", `${route.method} ${route.path}`);
     }
   }
+  const signIn = Object.values(apiRoutes).filter((route) => route.auth === "sign-in");
+  assert.deepEqual(
+    signIn.map((route) => `${route.method} ${route.path}`),
+    ["POST /api/auth/sign-out"],
+  );
 });
 
 test("every store route but health needs a grant", () => {

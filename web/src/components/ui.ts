@@ -6,6 +6,9 @@ export const primaryButtonClass = `inline-flex min-h-10 items-center justify-cen
 
 export const dangerButtonClass = `inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-rose-400/50 px-4 text-[11px] uppercase tracking-[0.2em] text-rose-200 transition hover:border-rose-300 hover:text-rose-100 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
 
+/** A small text button for the header: on phones it shares the title's line. */
+export const quietButtonClass = `inline-flex min-h-6 items-center text-[11px] uppercase tracking-[0.2em] text-white/70 transition hover:text-white disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
+
 export const iconButtonClass = `inline-flex size-10 shrink-0 items-center justify-center rounded-full text-white/60 transition hover:text-white disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
 
 export const linkClass = `underline decoration-white/30 underline-offset-4 hover:decoration-white ${focusRing}`;

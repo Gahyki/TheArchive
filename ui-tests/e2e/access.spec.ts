@@ -93,11 +93,14 @@ test("a member sees why, gets no PC status, no folders and no grants", async ({ 
   }
 });
 
-test("without local sign-in, nobody is signed in", async ({ watched: page }) => {
+test("without local sign-in, nobody is signed in, and Sign in says it isn't set up", async ({ watched: page }) => {
   const signedOut = await startExtraSite("", signedOutApiPort, signedOutWebPort);
   try {
     await page.goto(signedOut.webUrl);
     await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Sign-in isn't set up yet.");
+    await expect(page).toHaveURL(`${signedOut.webUrl}/`);
     expect((await page.request.get(`${signedOut.webUrl}/api/status`)).status()).toBe(401);
     expect((await page.request.get(`${signedOut.webUrl}/api/folders`)).status()).toBe(401);
     expect((await page.request.get(`${signedOut.webUrl}/api/me`)).status()).toBe(401);

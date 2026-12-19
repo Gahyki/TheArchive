@@ -110,6 +110,8 @@ function bytesFor(mime: string): Rendition {
  */
 export class MockArchive {
   account: Account | "signed-out" | "member" = owner;
+  /** Where GET /api/auth/sign-in sends the page. */
+  signInGoesTo = "/#sign-in=unavailable";
   status: StatusResponse = { state: "on", checkedAt: new Date().toISOString(), maxAgeSeconds: 60 };
   folders: Folder[] = [publicRoot];
   assets = new Map<string, StoredAsset>();
@@ -319,6 +321,20 @@ export class MockArchive {
 
   private async handleApi(route: Route, request: Request, url: URL, method: string): Promise<void> {
     const path = url.pathname;
+    // The sign-in routes take anyone: start sends the page on, as the api does without OIDC; sign-out needs the Origin.
+    if (method === "GET" && path === "/api/auth/sign-in") {
+      await route.fulfill({ status: 303, headers: { Location: this.signInGoesTo } });
+      return;
+    }
+    if (method === "POST" && path === "/api/auth/sign-out") {
+      if ((await request.allHeaders()).origin !== webUrl) {
+        await this.error(route, 403, "origin_refused", "This request must come from the Archive app.");
+        return;
+      }
+      this.account = "signed-out";
+      await route.fulfill({ status: 204 });
+      return;
+    }
     // Like the api: status, too, needs an admitted account.
     if (this.account === "signed-out") {
       await this.error(route, 401, "unauthenticated", "Sign in to use Archive.");

@@ -1,18 +1,23 @@
 import { useState } from "react";
+import type { SignInNotice } from "./auth.js";
 import { AnnouncerProvider } from "./components/Announcer.js";
 import { Library } from "./components/Library.js";
-import { SessionGate } from "./components/SessionGate.js";
+import { SessionGate, SignOutButton, SignOutError } from "./components/SessionGate.js";
 import { StatusChip } from "./components/StatusChip.js";
 import { StatusProvider } from "./components/StatusProvider.js";
-import { useSession } from "./hooks/useSession.js";
+import { quietButtonClass } from "./components/ui.js";
+import { type Session, useSession } from "./hooks/useSession.js";
+import { useSignOut } from "./hooks/useSignOut.js";
 
 /**
  * The page shell: the library, or why it isn't shown. The PC status needs a
  * sign-in (the api refuses it otherwise), so it is asked for and shown only
- * once signed in.
+ * once signed in. After Sign out the page is signed out, whatever /api/me said.
  */
-export function App() {
-  const { session, retry } = useSession();
+export function App({ notice }: { notice: SignInNotice | null }) {
+  const current = useSession();
+  const signOut = useSignOut();
+  const session: Session = signOut.signedOut ? { state: "signed-out" } : current.session;
   const signedIn = session.state === "signed-in";
   // Phones: the details cover the page, so everything behind them is inert.
   const [covered, setCovered] = useState(false);
@@ -35,16 +40,21 @@ export function App() {
           >
             <h1 className="text-sm font-light uppercase tracking-[0.35em] text-neutral-100">Archive</h1>
             {signedIn ? (
-              <div className="flex min-w-0 items-center gap-3">
-                <StatusChip />
-                <span className="hidden truncate text-xs text-white/55 sm:inline">{session.account.email}</span>
-              </div>
+              <>
+                {/* Phones: Sign out on the title's line, the status on the next. */}
+                <div className="order-last flex w-full min-w-0 items-center gap-3 sm:order-none sm:ml-auto sm:w-auto">
+                  <StatusChip />
+                  <span className="hidden truncate text-xs text-white/55 sm:inline">{session.account.email}</span>
+                </div>
+                <SignOutButton signOut={signOut} className={quietButtonClass} />
+                <SignOutError signOut={signOut} className="order-last w-full sm:text-right" />
+              </>
             ) : null}
           </header>
           {signedIn ? (
             <Library account={session.account} onCover={setCovered} />
           ) : (
-            <SessionGate session={session} onRetry={retry} />
+            <SessionGate session={session} notice={notice} signOut={signOut} onRetry={current.retry} />
           )}
         </div>
       </AnnouncerProvider>
