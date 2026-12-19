@@ -14,6 +14,7 @@
     "lint": "biome lint",
     "test": "tsx --test \"web/tests/**/*.test.ts\"",
     "test:ui": "playwright test --project=desktop --project=phone",
+    "test:e2e": "ARCHIVE_E2E=only bash scripts/ui.sh . e2e 4400",
     "build": "vite build",
     "contract": "bash scripts/contract-types.sh",
     "contract:check": "bash scripts/contract-types.sh --check"

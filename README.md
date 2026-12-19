@@ -8,25 +8,23 @@ that shows whether the owner's machine is on. Selecting a file shows its
 details; nothing opens until you press View. Owner and premium accounts get
 in; members don't.
 
-This is the console and the api, with the store away: the console signs in,
-makes and manages folders and shows the PC as off, and an upload gets the
-PC-off answer and files nothing. The store (the file server on the owner's
-machine) and the end-to-end tests come in the next PR.
-
 Not deployed yet: everything runs locally, on loopback.
 
 ## Layout
 
 - `web/` React + Vite + Tailwind app (TypeScript); `ui-tests/` its Playwright
-  tests, against a mock api and store
+  tests, `ui-tests/e2e/` the end-to-end ones against the real servers
 - `api/` Kotlin Spring Boot api: accounts, folders and files in Postgres,
   grants, the PC status; `api/Dockerfile` its GraalVM native image
+- `store/` Kotlin Spring Boot file store (the owner's machine later); see
+  `store/README.md`
 - `grant/` the grant format the api signs and the store checks
 - `openapi/` the contract: `api.yaml`, `store.yaml`, shared test cases, the
   spec checker
 - `scripts/` local dev, checks, the leak guard
 - `docs/` [architecture.md](docs/architecture.md) (design, contracts,
-  security and leak rules)
+  security and leak rules) and [pc-setup.md](docs/pc-setup.md) (the owner's
+  machine and Vercel, later)
 
 ## Prerequisites
 
@@ -35,6 +33,11 @@ Not deployed yet: everything runs locally, on loopback.
 - Node 26, for the web.
 - Docker, for a throwaway Postgres (and for Biome's lint where its binary
   doesn't run on the host).
+- ffmpeg, optional: playable copies of videos browsers can't play as they
+  are (HEVC, MOV), JPEG copies of HEIC photos (8.1 or later for the tiled
+  photos phones save), and posters. Found on `PATH` or through
+  `FFMPEG_PATH`. Without it those files say "No playable copy yet" and keep
+  their originals.
 
 These docs run Java and Node through [mise](https://mise.jdx.dev):
 `mise exec java@temurin-25.0.5+8.0.LTS -- ...` and `mise exec node@26 -- ...`.
@@ -66,16 +69,19 @@ Then, in `.env`:
 ## Run
 
 ```
-scripts/dev.sh              # api :4301, web :4300, both on 127.0.0.1
+scripts/dev.sh              # store :4302, api :4301, web :4300, all on 127.0.0.1
 scripts/dev.sh --preview    # the same, with the built app on :4300 in place of the dev server
 ```
 
-Open http://127.0.0.1:4300. The api runs its migrations at start. The web
-never gets the api's secrets from `.env`.
+Open http://127.0.0.1:4300. The api runs its migrations at start. Files go
+to `data/store` in the repo; for any other folder, set
+`ARCHIVE_STORE_DATA_DIR` and make it a store once with
+`java -jar store/build/libs/archive-store.jar init`. The store and the web
+never get the api's secrets from `.env`.
 
 The web `scripts/dev.sh` runs is Vite's dev server, for this machine only:
 its pages, imports and error pages show local paths (file names, `/@fs/`
-URLs). It reads only `web/` and `node_modules`.
+URLs). It reads only `web/` and `node_modules`, never the store's data dir.
 For a preview, use `--preview`: it builds the app, checks the build holds no
 local path (`scripts/check-web-build.sh`) and serves it with `vite preview`,
 with the deployed headers and the same `/api` proxy. The built app hides local
@@ -89,17 +95,23 @@ scripts/verify.sh . local 0                    # leak guard, Gradle build and ev
                                                # (throwaway Postgres), pins, web checks and unit tests,
                                                # and no local path in the built app
 scripts/ui.sh . local 4400                     # Playwright, mocked api and store (desktop, phone)
+ARCHIVE_E2E=1 scripts/ui.sh . local 4400 0     # and end-to-end on the real servers: ports 4400-4408
 ```
 
-`ui.sh` runs the committed HEAD in a temp copy.
+`ui.sh` runs the committed HEAD in a temp copy. The end-to-end run makes its
+own Postgres, grant keys and store data dir and removes them after; its PC
+status spec stops and starts the store (about two minutes).
+`ARCHIVE_E2E=only` runs just the end-to-end specs.
 
-The api's native image:
+The api's native image, and the same end-to-end specs on it:
 
 ```
 mise exec java@graalvm-community-25.0.2 -- ./gradlew --no-daemon -Pnative :api:nativeCompile
+ARCHIVE_E2E=only ARCHIVE_E2E_NATIVE=1 scripts/ui.sh . local 4400 0
 scripts/api-image.sh local 4430                # builds api/Dockerfile and checks the image starts
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of the above. The leak guard reads
-every commit reachable from HEAD: run it (or verify) before any push, since CI
-only runs after one.
+Tests that need ffmpeg skip with a message when there isn't one
+(`FFMPEG_PATH`). CI (`.github/workflows/ci.yml`) runs all of the above, with
+an ffmpeg. The leak guard reads every commit reachable from HEAD: run it
+(or verify) before any push, since CI only runs after one.

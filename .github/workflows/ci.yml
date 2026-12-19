@@ -55,6 +55,14 @@ jobs:
           distribution: temurin
           java-version: "25.0.5"
           cache: gradle
+      # A static ffmpeg 9.1 (8.1 or later reads tiled HEIC photos whole), pinned by digest, so the
+      # real transcode tests (FfmpegTest) run here; in CI they fail rather than skip without it.
+      - name: ffmpeg for the transcode tests
+        run: |
+          id=$(docker create mwader/static-ffmpeg@sha256:52d9dd0ea1d6521e6205634f27bb187860b1c5a4bb8f7f1279aded27184ae138 /ffmpeg)
+          docker cp "$id:/ffmpeg" "$RUNNER_TEMP/ffmpeg"
+          docker rm "$id" > /dev/null
+          echo "FFMPEG_PATH=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
       # Dependency verification (gradle/verification-metadata.xml) runs on every resolve, so a
       # swapped artifact fails here. Database tests fail rather than skip when the URL is missing.
       - name: Build and test
@@ -88,7 +96,38 @@ jobs:
           CI: "1"
         run: npm run test:ui
 
-  # On GraalVM: the sha256 pins, then the api's Dockerfile.
+  # The real web, Kotlin api and store and Postgres, all on the runner's loopback. scripts/ui.sh
+  # starts a throwaway Postgres (docker), builds the jars, makes grant keys and the store's
+  # data dir, and Playwright starts the store, the api and the web.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25.0.5"
+          cache: gradle
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci --no-audit
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end tests
+        shell: bash
+        run: ARCHIVE_E2E=only bash scripts/ui.sh . ci 8600 8650 | tee "$RUNNER_TEMP/ui.out"
+      - name: Logs
+        if: failure()
+        run: |
+          logs=$(sed -n 's/^logs=//p' "$RUNNER_TEMP/ui.out")
+          [ -n "$logs" ] && tail -n 200 "$logs"/*.log
+
+  # On GraalVM: the sha256 pins, the same end-to-end tests with the api as its native image, then the api's Dockerfile.
   native:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -101,11 +140,26 @@ jobs:
           distribution: graalvm-community
           java-version: "25.0.2"
           cache: gradle
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
       # A signature alone passes an artifact with no sha256 pin. The dry run lists every
       # artifact's sha256, the native image's too with -Pnative, so a difference is one that isn't pinned.
       - name: Every dependency is pinned by sha256
         run: |
           ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help
           cmp gradle/verification-metadata.dryrun.xml gradle/verification-metadata.xml
+      - run: npm ci --no-audit
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end tests on the native api
+        shell: bash
+        run: ARCHIVE_E2E=only ARCHIVE_E2E_NATIVE=1 bash scripts/ui.sh . native 8600 8650 | tee "$RUNNER_TEMP/ui.out"
+      - name: Logs
+        if: failure()
+        run: |
+          logs=$(sed -n 's/^logs=//p' "$RUNNER_TEMP/ui.out")
+          [ -n "$logs" ] && tail -n 200 "$logs"/*.log
       - name: The api's image starts, answers health and refuses sign-in
         run: bash scripts/api-image.sh ci 8630

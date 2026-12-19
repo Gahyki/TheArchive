@@ -13,4 +13,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "the-archive"
 
-include("grant", "openapi", "api")
+include("grant", "openapi", "api", "store")

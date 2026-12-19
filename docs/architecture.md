@@ -10,8 +10,6 @@ Vercel: browsers send and fetch them straight to and from the store on the
 owner's machine, with short-lived grants the api signs. Today everything runs
 locally on loopback.
 
-`store/` (with `docs/pc-setup.md`) and `ui-tests/e2e/` land in the follow-up PR.
-
 ## Parts
 
 | Part | Folder | Runs (later) | Job |

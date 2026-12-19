@@ -259,8 +259,10 @@ test("phones: the last rows can still be reached while the Uploads panel is up",
   await page.goto("/");
   await pick(page, [file("a.html", "text/html", 10), file("b.html", "text/html", 10)]);
   await expect(uploadsRegion(page).getByRole("alert")).toHaveCount(2);
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const last = page.getByRole("button", { name: /file-11\.jpg/ });
+  // The listing can arrive after the refusals; scroll once its last row is there.
+  await expect(last).toBeAttached();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const box = await last.boundingBox();
   if (!box) {
     throw new Error("no row");
