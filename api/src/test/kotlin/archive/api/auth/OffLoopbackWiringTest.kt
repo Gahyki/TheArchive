@@ -21,6 +21,10 @@ import kotlin.test.assertSame
         "HOST=0.0.0.0",
         "ARCHIVE_DEV_ACCOUNT=owner@example.com:owner",
         "ARCHIVE_OIDC_ISSUER=",
+        "ARCHIVE_OIDC_CLIENT_ID=",
+        "ARCHIVE_OIDC_CLIENT_SECRET=",
+        "ARCHIVE_OIDC_REDIRECT_URL=",
+        "ARCHIVE_SESSION_SECRET=",
         "ARCHIVE_GRANT_PRIVATE_KEY=",
     ],
 )

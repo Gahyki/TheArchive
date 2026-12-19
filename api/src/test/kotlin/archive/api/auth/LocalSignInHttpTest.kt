@@ -34,7 +34,17 @@ import kotlin.test.assertTrue
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = ["HOST=127.0.0.1", "ARCHIVE_WEB_ORIGINS=${TestAccounts.WEB_ORIGIN}"],
 )
-@TestPropertySource(properties = ["ARCHIVE_DEV_ACCOUNT=", "ARCHIVE_OIDC_ISSUER=", "ARCHIVE_GRANT_PRIVATE_KEY="])
+@TestPropertySource(
+    properties = [
+        "ARCHIVE_DEV_ACCOUNT=",
+        "ARCHIVE_OIDC_ISSUER=",
+        "ARCHIVE_OIDC_CLIENT_ID=",
+        "ARCHIVE_OIDC_CLIENT_SECRET=",
+        "ARCHIVE_OIDC_REDIRECT_URL=",
+        "ARCHIVE_SESSION_SECRET=",
+        "ARCHIVE_GRANT_PRIVATE_KEY=",
+    ],
+)
 @ExtendWith(RequiresDatabase::class)
 abstract class LocalSignInHttpTest {
     @LocalServerPort

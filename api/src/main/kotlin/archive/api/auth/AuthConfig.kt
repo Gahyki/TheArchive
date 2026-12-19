@@ -15,12 +15,13 @@ import java.net.InetAddress
 class AuthConfig {
     @Bean
     fun accountResolver(environment: Environment, config: ApiConfig): AccountResolver =
-        AccountResolvers.pick({ environment.getProperty(it) }, config.host, ForwardedHeaders.trusted(environment))
+        AccountResolvers.pick({ environment.getProperty(it) }, config.host, ForwardedHeaders.trusted(environment), config.webOrigins)
 }
 
 /**
  * Picks the AccountResolver. Fail-closed: nothing set up, or local sign-in
- * where it isn't safe, refuses every request. Profiles play no part.
+ * where it isn't safe, refuses every request. Bad OIDC settings, or OIDC
+ * with local sign-in, stop the api. Profiles play no part.
  */
 object AccountResolvers {
     private val logger = LoggerFactory.getLogger(AccountResolvers::class.java)
@@ -29,12 +30,17 @@ object AccountResolvers {
         settings: Settings,
         bindHost: String,
         forwardedHeadersTrusted: Boolean,
+        webOrigins: List<String>,
         log: (String) -> Unit = { logger.warn(it) },
     ): AccountResolver {
-        check(settings.get(Oidc.ISSUER_ENV).isNullOrBlank()) {
-            "${Oidc.ISSUER_ENV} is set, but OIDC sign-in isn't built yet (archive.api.auth.Oidc). Unset it."
-        }
+        val oidc = OidcSettings.read(settings, webOrigins)
         val dev = settings.get(DevAccounts.ENV)?.trim()
+        if (oidc != null) {
+            require(dev.isNullOrEmpty()) {
+                "${DevAccounts.ENV} and ${OidcSettings.ISSUER_ENV} are both set: local sign-in and OIDC sign-in don't mix. Unset one."
+            }
+            return RefuseEveryone
+        }
         if (dev.isNullOrEmpty()) {
             return RefuseEveryone
         }

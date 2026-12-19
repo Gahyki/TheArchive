@@ -29,5 +29,8 @@ object RefuseEveryone : AccountResolver {
 
 /** Routes that must work before anyone is signed in (OIDC later: start, callback, sign-out). Empty until then. */
 object SignInRoutes {
+    /** Where the provider sends the browser back; ARCHIVE_OIDC_REDIRECT_URL's path. */
+    const val CALLBACK = "/api/auth/callback"
+
     val PUBLIC_PATHS: List<String> = emptyList()
 }

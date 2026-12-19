@@ -7,10 +7,10 @@ import archive.api.contract.Role
  * Where real sign-in plugs in (not built yet). app.gahyki.com becomes an
  * OpenID Connect provider, and the api a client of it:
  *
- * - env: ARCHIVE_OIDC_ISSUER (https://app.gahyki.com), plus a client id, a
- *   client secret, the redirect URL and a session secret (32 or more random
- *   bytes, for sealing the session cookie). AccountResolvers.pick returns
- *   the OIDC resolver when the issuer is set; today it stops the api instead.
+ * - env: OidcSettings (ARCHIVE_OIDC_ISSUER, the client id and secret, the
+ *   redirect URL and ARCHIVE_SESSION_SECRET), checked by AccountResolvers.pick,
+ *   which returns the OIDC resolver when the issuer is set (until it is
+ *   built, RefuseEveryone).
  * - routes, listed in SignInRoutes.PUBLIC_PATHS: start (authorization code
  *   flow with PKCE; state, nonce and the verifier in an HttpOnly,
  *   SameSite=Lax cookie), callback (a GET redirect: check state, swap the
@@ -31,8 +31,6 @@ import archive.api.contract.Role
  *   CSRF protection beyond the Origin check (there are none).
  */
 object Oidc {
-    const val ISSUER_ENV = "ARCHIVE_OIDC_ISSUER"
-
     /** The ID token (or userinfo) claim that carries TheWeb's role: owner, premium or member. */
     const val ROLE_CLAIM = "role"
 
