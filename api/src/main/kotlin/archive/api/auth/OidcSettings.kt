@@ -23,9 +23,9 @@ class OidcSettings(
     /** The redirect URL's scheme, never the request's, decides Secure and the __Host- prefix. */
     val secureCookies: Boolean = redirectUrl.startsWith("https://")
 
-    val stateCookie: String = if (secureCookies) "__Host-archive-signin" else "archive-signin"
+    val stateCookie: String = cookieName(STATE_COOKIE, secureCookies)
 
-    val sessionCookie: String = if (secureCookies) "__Host-archive-session" else "archive-session"
+    val sessionCookie: String = cookieName(SESSION_COOKIE, secureCookies)
 
     override fun toString(): String = "OidcSettings(issuer=$issuer, clientId=$clientId, redirectUrl=$redirectUrl)"
 
@@ -40,6 +40,12 @@ class OidcSettings(
         val WITH_ISSUER = listOf(CLIENT_ID_ENV, CLIENT_SECRET_ENV, REDIRECT_URL_ENV, SESSION_SECRET_ENV)
 
         const val MIN_SESSION_SECRET_BYTES = 32
+
+        const val STATE_COOKIE = "archive-signin"
+        const val SESSION_COOKIE = "archive-session"
+
+        /** Over https the browser holds the cookie for this host alone: __Host-, Secure, Path=/ and no Domain. */
+        fun cookieName(name: String, secure: Boolean): String = if (secure) "__Host-$name" else name
 
         private val CLIENT_ID = Regex("^[a-z][a-z0-9-]{0,31}$")
         private val CLIENT_SECRET = Regex("^[A-Za-z0-9_-]{43,}$")

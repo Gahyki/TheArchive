@@ -10,18 +10,27 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
 import java.net.InetAddress
+import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
 class AuthConfig {
+    /** Always a bean, OIDC or not: Spring AOT fixes the native image's beans at build time, so the choice is made here, at start. */
     @Bean
-    fun accountResolver(environment: Environment, config: ApiConfig): AccountResolver =
-        AccountResolvers.pick({ environment.getProperty(it) }, config.host, ForwardedHeaders.trusted(environment), config.webOrigins)
+    fun signIn(environment: Environment, config: ApiConfig, clock: Clock): SignIn =
+        AccountResolvers.pick({ environment.getProperty(it) }, config.host, ForwardedHeaders.trusted(environment), config.webOrigins, clock)
+
+    @Bean
+    fun accountResolver(signIn: SignIn): AccountResolver = signIn.resolver
 }
 
+/** Sign-in as picked at start: who is calling, and the OpenID Connect client when ARCHIVE_OIDC_ISSUER is set. */
+class SignIn(val resolver: AccountResolver, val oidc: OidcClient? = null)
+
 /**
- * Picks the AccountResolver. Fail-closed: nothing set up, or local sign-in
- * where it isn't safe, refuses every request. Bad OIDC settings, or OIDC
- * with local sign-in, stop the api. Profiles play no part.
+ * Picks sign-in. Fail-closed: nothing set up, or local sign-in where it
+ * isn't safe, refuses every request. OIDC settings give the OIDC client
+ * (OidcResolver); bad ones, or OIDC with local sign-in, stop the api.
+ * Profiles play no part.
  */
 object AccountResolvers {
     private val logger = LoggerFactory.getLogger(AccountResolvers::class.java)
@@ -31,30 +40,33 @@ object AccountResolvers {
         bindHost: String,
         forwardedHeadersTrusted: Boolean,
         webOrigins: List<String>,
+        clock: Clock = Clock.systemUTC(),
         log: (String) -> Unit = { logger.warn(it) },
-    ): AccountResolver {
+    ): SignIn {
         val oidc = OidcSettings.read(settings, webOrigins)
         val dev = settings.get(DevAccounts.ENV)?.trim()
         if (oidc != null) {
             require(dev.isNullOrEmpty()) {
                 "${DevAccounts.ENV} and ${OidcSettings.ISSUER_ENV} are both set: local sign-in and OIDC sign-in don't mix. Unset one."
             }
-            return RefuseEveryone
+            val client = OidcClient(oidc, ProviderClient(oidc, clock))
+            logger.info("OpenID Connect sign-in is on.")
+            return SignIn(OidcResolver(client, clock), client)
         }
         if (dev.isNullOrEmpty()) {
-            return RefuseEveryone
+            return SignIn(RefuseEveryone)
         }
         if (!isLoopbackBind(bindHost)) {
             log("${DevAccounts.ENV} is ignored because the api doesn't listen on loopback; every request is refused.")
-            return RefuseEveryone
+            return SignIn(RefuseEveryone)
         }
         if (forwardedHeadersTrusted) {
             log("${DevAccounts.ENV} is ignored because the server takes callers' addresses from forwarded headers; every request is refused.")
-            return RefuseEveryone
+            return SignIn(RefuseEveryone)
         }
         val account = DevAccounts.parse(dev)
         log("Local sign-in: every request from this machine is ${account.email} (${account.role.wire}).")
-        return DevAccountResolver(account, log)
+        return SignIn(DevAccountResolver(account, log))
     }
 
     /** HOST names loopback, and every address it stands for is loopback. */

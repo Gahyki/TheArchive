@@ -36,27 +36,53 @@ class FakeProvider : AutoCloseable {
     val seen = CopyOnWriteArrayList<Seen>()
 
     @Volatile
-    var discovery: Map<String, Any?> = mapOf(
-        "issuer" to issuer,
-        "authorization_endpoint" to "$issuer/authorize",
-        "token_endpoint" to "$issuer/token",
-        "userinfo_endpoint" to "$issuer/userinfo",
-        "jwks_uri" to "$issuer/jwks",
-        "revocation_endpoint" to "$issuer/revoke",
-        "response_types_supported" to listOf("code"),
-        "id_token_signing_alg_values_supported" to listOf("RS256"),
-    )
+    var discovery: Map<String, Any?> = emptyMap()
 
     @Volatile
-    var keys: List<Map<String, Any>> = listOf(OidcFixtures.jwk(OidcFixtures.key.public as RSAPublicKey))
+    var keys: List<Map<String, Any>> = emptyList()
 
     @Volatile
-    var idTokenClaims: Map<String, Any?> = OidcFixtures.claims(issuer)
+    var idTokenClaims: Map<String, Any?> = emptyMap()
 
     @Volatile
-    var userinfo: Map<String, Any?> = mapOf("sub" to OidcFixtures.SUB, "email" to "premium@example.com", "email_verified" to true, "role" to "premium")
+    var userinfo: Map<String, Any?> = emptyMap()
 
     init {
+        reset()
+        server.createContext("/") { exchange ->
+            exchange.use {
+                val body = exchange.requestBody.readAllBytes().decodeToString()
+                val request = Seen(exchange.requestMethod, exchange.requestURI.rawPath, exchange.protocol, exchange.requestHeaders, body)
+                seen += request
+                if (exchange.requestHeaders.containsKey("Upgrade")) {
+                    closed.await(30, TimeUnit.SECONDS)
+                    return@use
+                }
+                val handler = handlers[request.path] ?: { _, _ -> answer(exchange, 404, mapOf("error" to "not_found")) }
+                handler(exchange, request)
+            }
+        }
+        server.executor = threads
+        server.start()
+    }
+
+    /** Back to TheWeb's answers, with nothing seen. Tokens keep counting up, so none is issued twice. */
+    fun reset() {
+        discovery = mapOf(
+            "issuer" to issuer,
+            "authorization_endpoint" to "$issuer/authorize",
+            "token_endpoint" to "$issuer/token",
+            "userinfo_endpoint" to "$issuer/userinfo",
+            "jwks_uri" to "$issuer/jwks",
+            "revocation_endpoint" to "$issuer/revoke",
+            "response_types_supported" to listOf("code"),
+            "id_token_signing_alg_values_supported" to listOf("RS256"),
+        )
+        keys = listOf(OidcFixtures.jwk(OidcFixtures.key.public as RSAPublicKey))
+        idTokenClaims = OidcFixtures.claims(issuer)
+        userinfo = mapOf("sub" to OidcFixtures.SUB, "email" to "premium@example.com", "email_verified" to true, "role" to "premium")
+        handlers.clear()
+        seen.clear()
         on(DISCOVERY) { exchange, _ -> answer(exchange, 200, discovery) }
         on(KEYS) { exchange, _ -> answer(exchange, 200, mapOf("keys" to keys)) }
         on(TOKEN) { exchange, request ->
@@ -73,21 +99,6 @@ class FakeProvider : AutoCloseable {
         }
         on(USERINFO) { exchange, _ -> answer(exchange, 200, userinfo) }
         on(REVOKE) { exchange, _ -> answer(exchange, 200, null) }
-        server.createContext("/") { exchange ->
-            exchange.use {
-                val body = exchange.requestBody.readAllBytes().decodeToString()
-                val request = Seen(exchange.requestMethod, exchange.requestURI.rawPath, exchange.protocol, exchange.requestHeaders, body)
-                seen += request
-                if (exchange.requestHeaders.containsKey("Upgrade")) {
-                    closed.await(30, TimeUnit.SECONDS)
-                    return@use
-                }
-                val handler = handlers[request.path] ?: { _, _ -> answer(exchange, 404, mapOf("error" to "not_found")) }
-                handler(exchange, request)
-            }
-        }
-        server.executor = threads
-        server.start()
     }
 
     fun on(path: String, handler: (HttpExchange, Seen) -> Unit) {

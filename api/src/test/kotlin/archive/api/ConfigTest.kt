@@ -1,6 +1,7 @@
 package archive.api
 
 import archive.api.auth.AccountResolvers
+import archive.api.auth.OidcResolver
 import archive.api.auth.OidcSettings
 import archive.api.auth.RefuseEveryone
 import archive.api.config.ApiConfig
@@ -15,6 +16,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -311,7 +313,7 @@ class ConfigTest {
     }
 
     @Test
-    fun `OIDC with local sign-in stops the api wherever it listens, and bad OIDC settings stop it off loopback too`() {
+    fun `OIDC with local sign-in stops the api wherever it listens, and bad OIDC settings stop it off loopback too, and good ones give the OIDC client`() {
         for (bindHost in listOf("127.0.0.1", "0.0.0.0")) {
             val both = oidcEnv + ("ARCHIVE_DEV_ACCOUNT" to "owner@example.com:owner")
             val error = assertFailsWith<IllegalArgumentException>(bindHost) { AccountResolvers.pick(both::get, bindHost, false, webOrigins) {} }
@@ -321,7 +323,10 @@ class ConfigTest {
             assertFailsWith<IllegalArgumentException>(bindHost) { AccountResolvers.pick(badId::get, bindHost, false, webOrigins) {} }
         }
         val logs = mutableListOf<String>()
-        assertSame(RefuseEveryone, AccountResolvers.pick(oidcEnv::get, "0.0.0.0", true, webOrigins) { logs += it })
+        val signIn = AccountResolvers.pick(oidcEnv::get, "0.0.0.0", true, webOrigins) { logs += it }
+        assertIs<OidcResolver>(signIn.resolver)
+        assertEquals("https://app.gahyki.com/api/oauth2", assertNotNull(signIn.oidc).settings.issuer)
         assertEquals(emptyList(), logs)
+        assertSame(RefuseEveryone, AccountResolvers.pick(emptyMap<String, String>()::get, "127.0.0.1", false, webOrigins) {}.resolver)
     }
 }

@@ -26,10 +26,10 @@ sealed interface Resolution {
 enum class Refusal { NOT_CONFIGURED, NO_CREDENTIALS, NOT_LOOPBACK, SESSION_ENDED }
 
 /**
- * The one sign-in seam, picked in AuthConfig. Today: refuse everyone
- * (RefuseEveryone), or the fail-closed local sign-in (DevAccountResolver,
- * ARCHIVE_DEV_ACCOUNT on a loopback listener only). Later: an OpenID Connect
- * client of app.gahyki.com (Oidc.kt says where it plugs in).
+ * The one sign-in seam, picked in AuthConfig: refuse everyone
+ * (RefuseEveryone), the fail-closed local sign-in (DevAccountResolver,
+ * ARCHIVE_DEV_ACCOUNT on a loopback listener only), or the OpenID Connect
+ * client of app.gahyki.com (OidcResolver; Oidc.kt).
  */
 fun interface AccountResolver {
     fun resolve(request: HttpServletRequest): Resolution
@@ -39,10 +39,17 @@ object RefuseEveryone : AccountResolver {
     override fun resolve(request: HttpServletRequest) = Resolution.Refused(Refusal.NOT_CONFIGURED)
 }
 
-/** Routes that must work before anyone is signed in (OIDC later: start, callback, sign-out). Empty until then. */
+/** Routes that must work before anyone is signed in: SignInController's. */
 object SignInRoutes {
+    const val START = "/api/auth/sign-in"
+
     /** Where the provider sends the browser back; ARCHIVE_OIDC_REDIRECT_URL's path. */
     const val CALLBACK = "/api/auth/callback"
 
-    val PUBLIC_PATHS: List<String> = emptyList()
+    const val SIGN_OUT = "/api/auth/sign-out"
+
+    val PUBLIC_PATHS: List<String> = listOf(START, CALLBACK, SIGN_OUT)
+
+    /** The path as routes see it (decoded), or as sent. */
+    fun isSignInRoute(request: HttpServletRequest): Boolean = request.servletPath in PUBLIC_PATHS || request.requestURI in PUBLIC_PATHS
 }

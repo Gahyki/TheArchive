@@ -12,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -29,7 +30,9 @@ class DevSignInTest {
 
     private fun pick(env: Map<String, String>, bindHost: String, forwardedHeadersTrusted: Boolean = false): Picked {
         val logs = mutableListOf<String>()
-        return Picked(AccountResolvers.pick(Settings(env::get), bindHost, forwardedHeadersTrusted, listOf("http://127.0.0.1:4300")) { logs += it }, logs)
+        val signIn = AccountResolvers.pick(Settings(env::get), bindHost, forwardedHeadersTrusted, listOf("http://127.0.0.1:4300")) { logs += it }
+        assertNull(signIn.oidc)
+        return Picked(signIn.resolver, logs)
     }
 
     @Test
