@@ -717,9 +717,10 @@ on the refused page, POSTs sign-out, then shows the signed-out page.
 
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
-and every call to the provider, a read of the role included. Not verified:
-its HTTPS to app.gahyki.com, and how long a read takes when app.gahyki.com's
-container or database has to start first, which the 10 s must cover.
+and every call to the provider, a read of the role included; CI doesn't run
+it. UNVERIFIED: its HTTPS to app.gahyki.com, and how long a read takes when
+app.gahyki.com's container or database has to start first, which the 10 s
+must cover.
 
 `AccessPolicy` (`archive.api.access`) is the one place that decides what an
 account can see and do with folders and assets: `admits(account)` and
