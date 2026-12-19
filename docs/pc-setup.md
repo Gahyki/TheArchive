@@ -233,6 +233,11 @@ Never set, in any environment:
   `SERVER_PORT` moves the api off 8080, `SPRING_*` can change what the app
   does, and `LOGGING_LEVEL_*` can turn back on the loggers that write what
   callers sent (`docs/architecture.md`, Security bar).
+- `TRACE` and `DEBUG`: Spring's trace and debug modes, on for any value but
+  `false`. TRACE puts the Spring and Tomcat loggers the pins don't cover at
+  TRACE, and they write what callers send (folder names, tags, the
+  account's email) to the log. The pins hold at DEBUG, but nothing on
+  Vercel needs it.
 - Any `VITE_*`: the web build puts a `VITE_` value the app reads into the
   public app. The app reads none (`web/tests/vercelConfig.test.ts`), so one
   would be unused at best.
@@ -282,16 +287,16 @@ The api:
 
 - Every write, with `-H 'Content-Type: application/json' -d '{}'`, gets 403
   `origin_refused` without an `Origin`, and 401 `unauthenticated` with
-  `-H "Origin: $H"`:
+  `-H "Origin: $H"`, so each line below ends `403 401`, in bash or zsh:
 
   ```
-  for w in "POST /api/folders" "PATCH /api/folders/$U" "DELETE /api/folders/$U" "PATCH /api/assets/$U" \
+  printf '%s\n' "POST /api/folders" "PATCH /api/folders/$U" "DELETE /api/folders/$U" "PATCH /api/assets/$U" \
     "DELETE /api/assets/$U" "POST /api/assets/$U/view" "PUT /api/assets/$U/tags" "POST /api/uploads" \
-    "POST /api/uploads/$U/grant" "POST /api/uploads/$U/complete" "DELETE /api/uploads/$U"; do
-    set -- $w
-    a=$(curl -s -o /dev/null -w '%{http_code}' -X "$1" -H 'Content-Type: application/json' -d '{}' "$H$2")
-    b=$(curl -s -o /dev/null -w '%{http_code}' -X "$1" -H 'Content-Type: application/json' -d '{}' -H "Origin: $H" "$H$2")
-    echo "$w: $a $b"    # 403 401
+    "POST /api/uploads/$U/grant" "POST /api/uploads/$U/complete" "DELETE /api/uploads/$U" |
+  while read -r m p; do
+    a=$(curl -s -o /dev/null -w '%{http_code}' -X "$m" -H 'Content-Type: application/json' -d '{}' "$H$p")
+    b=$(curl -s -o /dev/null -w '%{http_code}' -X "$m" -H 'Content-Type: application/json' -d '{}' -H "Origin: $H" "$H$p")
+    echo "$m $p: $a $b"
   done
   ```
 
