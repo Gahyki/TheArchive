@@ -55,6 +55,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Starts sign-in at the OpenID Connect provider (the code flow with PKCE S256). A page navigation, not a fetch. */
+        get: operations["signIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the provider sends the browser back. Checks iss and state against the sign-in state cookie, swaps the code, checks the ID token, then sets the session cookie.
+         * @description The sign-in state cookie is cleared whatever happens. Any check that
+         *     fails, an error from the provider among them, ends at
+         *     /#sign-in=failed with no session. A member gets a session too;
+         *     AccessPolicy refuses it (403) on every account route.
+         */
+        get: operations["signInCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ends the Archive session. Revokes its refresh token at the provider, which ends its token family there, and clears both cookies whatever the provider answers. The provider's own session stays. */
+        post: operations["signOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/folders": {
         parameters: {
             query?: never;
@@ -266,6 +323,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description One of the api's two cookies, set or cleared (Max-Age=0). */
+        SetCookie: string;
         /** Format: uuid */
         Uuid: string;
         /** Format: date-time */
@@ -443,7 +502,7 @@ export interface components {
          * @description Error codes for both the api and the store.
          * @enum {string}
          */
-        ErrorCode: "invalid_request" | "unauthenticated" | "forbidden" | "not_found" | "no_route" | "conflict" | "origin_refused" | "private_folders_not_supported" | "shared_folders_not_supported" | "payload_too_large" | "quota_exceeded" | "unsupported_type" | "grant_refused" | "store_unavailable" | "database_unavailable" | "not_implemented" | "internal";
+        ErrorCode: "invalid_request" | "unauthenticated" | "forbidden" | "not_found" | "no_route" | "conflict" | "origin_refused" | "private_folders_not_supported" | "shared_folders_not_supported" | "payload_too_large" | "quota_exceeded" | "unsupported_type" | "grant_refused" | "store_unavailable" | "database_unavailable" | "sign_in_unavailable" | "not_implemented" | "internal";
         /** @description Every error answer. Its message is for people and generic, never a path, an exception message or tool output. */
         ApiError: {
             error: {
@@ -552,6 +611,15 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
+        /** @description The sign-in provider didn't answer, or its discovery document isn't one the api takes (sign_in_unavailable). */
+        SignInUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
         /** @description The store has no room for the file (quota_exceeded). */
         QuotaExceeded: {
             headers: {
@@ -649,6 +717,92 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    signIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the provider's authorize endpoint, with a new sign-in state cookie (state, nonce and the PKCE verifier, sealed; 10 minutes). */
+            302: {
+                headers: {
+                    /** @description The provider's authorize endpoint, with response_type, client_id, redirect_uri, scope, state, nonce, code_challenge and code_challenge_method. */
+                    Location: string;
+                    /** @description The sign-in state cookie (HttpOnly, SameSite=Lax, Path=/; Secure and __Host- over https). */
+                    "Set-Cookie": components["schemas"]["SetCookie"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign-in isn't set up (no ARCHIVE_OIDC_ISSUER). */
+            303: {
+                headers: {
+                    Location: "/#sign-in=unavailable";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["SignInUnavailable"];
+        };
+    };
+    signInCallback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                iss?: string;
+                error?: string;
+                error_description?: string;
+                error_uri?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the app, signed in (/), or with the reason sign-in didn't work (/#sign-in=failed), or isn't set up (/#sign-in=unavailable). */
+            303: {
+                headers: {
+                    Location: "/" | "/#sign-in=failed" | "/#sign-in=unavailable";
+                    /** @description Clears the sign-in state cookie and, when signed in, sets the session cookie (24 hours at most). */
+                    "Set-Cookie"?: components["schemas"]["SetCookie"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    signOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out of Archive. */
+            204: {
+                headers: {
+                    /** @description Clears the sign-in state and session cookies (Max-Age=0). */
+                    "Set-Cookie": components["schemas"]["SetCookie"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["Internal"];
         };

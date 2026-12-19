@@ -102,7 +102,7 @@ class OddRequests(private val marker: String) {
         }
     }
 
-    /** Cookies: the apps read none, so anything Tomcat takes answers as if there were no cookie. */
+    /** Cookies: the apps read none but the api's own sign-in cookies, so anything Tomcat takes answers as if there were no cookie. */
     fun cookieCases(route: Route): List<Case> = buildList {
         for ((what, value) in listOf(
             "raw UTF-8" to "theme=\u00e2\u0082\u00ac$marker",

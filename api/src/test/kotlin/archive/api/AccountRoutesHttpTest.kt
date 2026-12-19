@@ -12,9 +12,10 @@ import kotlin.test.assertTrue
 /** x-auth as the api keeps it, with the real AccessPolicy: who gets past the account check, route by route. */
 class AccountRoutesHttpTest : ApiHttpTest() {
     @Test
-    fun `every account operation refuses the signed-out with 401 and members with 403, and health needs nobody`() {
+    fun `every account operation refuses the signed-out with 401 and members with 403, and health and the sign-in routes need nobody`() {
         val operations = OpenApiSpec.api.operations
         assertTrue(operations.any { it.auth == "account" })
+        assertTrue(operations.any { it.auth == "sign-in" })
         for (operation in operations) {
             val path = operation.pathTemplate.replace(Regex("\\{[A-Za-z]+}"), UUID.randomUUID().toString())
             val check = if (operation.needsBody) RequestCheck.INVALID else RequestCheck.VALID
@@ -22,6 +23,13 @@ class AccountRoutesHttpTest : ApiHttpTest() {
             val signedOut = http.send(operation.method, path, headers = origin, check = check)
             if (operation.auth == "none") {
                 assertEquals(200, signedOut.status, "$operation signed out")
+                continue
+            }
+            if (operation.auth == "sign-in") {
+                // Sign-in isn't set up here: start and callback point the browser at that, and sign-out clears the cookies.
+                val expected = if (operation.method == "GET") 303 else 204
+                assertEquals(expected, signedOut.status, "$operation signed out")
+                assertEquals(expected, http.send(operation.method, path, headers = TestAccounts.headers(TestAccounts.MEMBER) + origin, check = check).status)
                 continue
             }
             assertEquals("account", operation.auth, "$operation")

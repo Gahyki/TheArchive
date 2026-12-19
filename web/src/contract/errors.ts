@@ -20,6 +20,7 @@ export const ERROR_CODES = [
   "grant_refused",
   "store_unavailable",
   "database_unavailable",
+  "sign_in_unavailable",
   "not_implemented",
   "internal",
 ] as const;

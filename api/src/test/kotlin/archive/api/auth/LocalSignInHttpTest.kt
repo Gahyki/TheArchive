@@ -185,6 +185,19 @@ class OwnerSignInHttpTest : LocalSignInHttpTest() {
         assertEquals(200, raw("GET", "/api/me", *local()).status)
         assertNull(raw("GET", "/api/me", *local("Origin" to "https://evil.example")).header("Access-Control-Allow-Origin"))
     }
+
+    @Test
+    fun `with local sign-in the sign-in routes say sign-in isn't set up, and sign-out clears the cookies`() {
+        for (path in listOf(SignInRoutes.START, "${SignInRoutes.CALLBACK}?code=x&state=y&iss=z")) {
+            val answer = http.get(path)
+            assertEquals(303, answer.status, path)
+            assertEquals(SignInController.UNAVAILABLE, answer.header("Location"))
+        }
+        val signOut = http.post(SignInRoutes.SIGN_OUT, headers = mapOf("Origin" to TestAccounts.WEB_ORIGIN))
+        assertEquals(204, signOut.status)
+        assertEquals(Cookies.clearAll(), signOut.headerValues("Set-Cookie"))
+        assertEquals(200, http.get("/api/me").status)
+    }
 }
 
 /** Its own app (its own account), so its first refusal is the one it sends. */
