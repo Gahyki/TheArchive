@@ -115,6 +115,29 @@ export async function signInAtTheWeb(page: Page, account: Account): Promise<void
   await form.getByRole("button", { name: "Verify" }).click();
 }
 
+/** As owner:role does, through the fixture: a member or premium account moved to the other role. */
+export async function setRole(email: string, role: "member" | "premium"): Promise<void> {
+  const response = await fetch(`${THEWEB_FIXTURE}/test-only/role`, { method: "POST", body: JSON.stringify({ email, role }) });
+  expect(response.status, "/test-only/role").toBe(200);
+}
+
+/**
+ * A refresh grant at TheWeb's token endpoint with the Archive's client id and secret, as the api sends it. Through
+ * fetch, not Playwright's request, so a kept trace never holds the secret.
+ */
+export async function refreshAtTheWeb(refreshToken: string, clientSecret: string): Promise<{ status: number; error: unknown }> {
+  const response = await fetch(`${THEWEB_API}/api/oauth2/token`, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${Buffer.from(`archive:${clientSecret}`).toString("base64")}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
+  });
+  const body = (await response.json()) as { error?: unknown };
+  return { status: response.status, error: body.error };
+}
+
 /** TheWeb's own sign-out, as its page sends it: its session ends, and the tokens it gave the Archive with it. */
 export async function signOutAtTheWeb(page: Page): Promise<void> {
   const answer = await page.request.post(`${THEWEB_APP}/api/auth/sign-out`, { headers: { Origin: THEWEB_APP }, data: {} });

@@ -10,7 +10,9 @@
 # ARCHIVE_E2E_SLOW=1 adds the case that waits out a role's 5 minutes; ARCHIVE_E2E_NATIVE=1 runs the
 # api's native image (built with GraalVM, as scripts/ui.sh builds it). Everything binds 127.0.0.1, and
 # only what this run started is stopped. Prints one name=rc line per step and e2e-theweb=rc; logs go to
-# a temp dir printed at the start. Keys, secrets and passwords are never printed and are deleted at the end.
+# a temp dir printed at the start. Keys, secrets and passwords are never printed and are deleted at the end;
+# a failed run's kept trace holds what its pages saw (the throwaway accounts' passwords and TOTP secrets,
+# codes, cookies), all dead once its Postgres is gone.
 set -u
 
 JAVA=java@temurin-25.0.5+8.0.LTS
@@ -271,7 +273,8 @@ up theweb-fixture "$FIXTURE_PID" "http://127.0.0.1:$THEWEB_API_PORT/api/health" 
   up archive-store "$STORE_PID" "http://127.0.0.1:$STORE_PORT/health"
 step theweb-and-store $? || finish
 
-# TheWeb's provider must be on before the Archive's api starts: the api reads its discovery document once.
+# TheWeb's provider is checked before the Archive's api starts, so one that is off fails here, by name,
+# not at the first sign-in.
 discovery=$(curl -s --max-time 10 --resolve "app.localhost:$THEWEB_PREVIEW_PORT:127.0.0.1" "$ISSUER/.well-known/openid-configuration" | tr -d ' ')
 case "$discovery" in *'"issuer":"'"$ISSUER"'"'*) provider=0 ;; *) provider=1 ;; esac
 [ $provider -eq 0 ] || echo "TheWeb's discovery document isn't there: is its OpenID Connect provider on? See $LOGS/theweb-fixture.log" >&2

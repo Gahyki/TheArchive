@@ -10,6 +10,9 @@ export const SESSION_COOKIE = "archive-session";
 
 const secret = (name: string) => readFileSync(path.join(STATE_DIR, name), "utf8").trim();
 
+/** The Archive's client secret at TheWeb, which scripts/e2e-theweb.sh made for the run. */
+export const clientSecret = () => secret("client-secret");
+
 /** A sealed cookie's JSON: version 1, a 12-byte nonce, then AES-256-GCM under HMAC-SHA256(secret, purpose), the name as associated data. */
 export function openCookie(value: string, purpose: "state" | "session", name: string): Record<string, unknown> {
   const bytes = Buffer.from(value, "base64url");
