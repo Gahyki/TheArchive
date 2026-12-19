@@ -187,9 +187,9 @@ name is wrong or its CA unknown.
      lines show the build flags took.
    - Runtime: Flyway applied V1 and V2 (`Successfully applied 2
      migrations`), `Tomcat started on port 8080`, no SSL error, and no
-     `Local sign-in` line. Flyway's two `Unable to scan location:
-     /db/migration` warnings come from the native image and show locally
-     too; the migrations are still found.
+     `Local sign-in` line. Flyway's `Unable to scan location:
+     /db/migration` warnings (four lines) come from the native image and
+     show locally too; the migrations are still found.
 7. Settings, Domains: add `archive.gahyki.com` for Production. gahyki.com's
    DNS isn't on Vercel, so add the record Vercel shows at the registrar, then
    wait for "Valid Configuration".
