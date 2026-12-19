@@ -185,7 +185,8 @@ name is wrong or its CA unknown.
      (locally, on a large machine: 47 s and 5.85 GB; nothing is measured on
      Vercel). Its `target machine: compatibility` and `set via '-Xmx5g'`
      lines show the build flags took.
-   - Runtime: Flyway applied V1 and V2 (`Successfully applied 2
+   - Runtime: first open the deployment's own URL with `/api/health` once,
+     so a container starts and writes its log. Then: Flyway applied V1 and V2 (`Successfully applied 2
      migrations`), `Tomcat started on port 8080`, no SSL error, and no
      `Local sign-in` line. Flyway's `Unable to scan location:
      /db/migration` warnings (four lines) come from the native image and
@@ -205,7 +206,7 @@ name is wrong or its CA unknown.
 | Production | `HOST` | `0.0.0.0` | The api listens on 127.0.0.1 unless `HOST` is set, and the image sets none, so without it Vercel can't reach the api. |
 | Production | `PORT` | `8080` | The port Vercel sends the api's requests to (80 when unset). It must equal the image's `ARCHIVE_API_PORT=8080`; the api itself doesn't read `PORT`. |
 | Production | `ARCHIVE_WEB_ORIGINS` | `https://archive.gahyki.com`, with no trailing slash | The one `Origin` the api takes on a POST, PUT, PATCH or DELETE. Unset, it is the loopback origins, so every write from the site gets 403 `origin_refused`. |
-| Production | `DATABASE_URL` | The Neon integration sets it. Leave it as Neon gives it: the pooled `postgresql://` URL, with `sslmode=require` | The api's Postgres, and a secret. The api makes it `sslmode=verify-full`, checked against the JDK's trust store, and stops at start if the URL has no `sslmode` or a weaker one. |
+| Production | `DATABASE_URL` | The Neon integration sets it. Leave it as Neon gives it: the pooled `postgresql://` URL, with `sslmode=require` | The api's Postgres, and a secret. The api makes it `sslmode=verify-full`, checked against the JDK's trust store, and stops at start if the URL has no `sslmode` or a weaker one. A `jdbc:` URL is used as it is, with none of these checks, so keep Neon's `postgresql://` one. |
 | Production | Neon's other names (`DATABASE_URL_UNPOOLED`, `PG...` and the like; which ones is not verified) | The Neon integration sets them | The api reads none of them. Leave them, in Production only: they hold the same password. |
 | Preview | none | | Only `main` deploys, so no preview is built, and a preview must never reach the production database. |
 | Development | none | | Nothing runs there, and `vercel env pull` would only copy what is there into a local file. |

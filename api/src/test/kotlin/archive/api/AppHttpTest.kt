@@ -294,8 +294,9 @@ class AppHttpTest : ApiHttpTest() {
 
     @Test
     fun `Flyway's lines name neither the database's host nor its name`(output: CapturedOutput) {
-        val url = URI(context.environment.getProperty("DATABASE_URL")!!)
-        Flyway.configure().dataSource(context.getBean(HikariDataSource::class.java)).locations("classpath:db/migration").load().migrate()
+        val pool = context.getBean(HikariDataSource::class.java)
+        val url = URI(pool.jdbcUrl.removePrefix("jdbc:"))
+        Flyway.configure().dataSource(pool).locations("classpath:db/migration").load().migrate()
         for (mark in listOf(url.path.removePrefix("/"), "${url.host}:${url.port}", "jdbc:postgresql")) {
             assertFalse(mark in output.all, "the log holds $mark: ${output.all.takeLast(2000)}")
         }
