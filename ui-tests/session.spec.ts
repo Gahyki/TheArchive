@@ -38,9 +38,11 @@ test("Sign out in the header ends the session: the status stops, and the page sa
   archive.account = premium;
   await page.goto("/");
   await expect(page.getByRole("status")).toHaveText("Your PC is on");
-  await page.getByRole("banner").getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
-  await expect(page.getByText(SIGNED_OUT_NOTE)).toBeVisible();
+  await page.getByRole("banner").getByRole("button", { name: "Sign out" }).press("Enter");
+  // The button is gone, so the focus goes to the heading, and a screen reader hears the note.
+  await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeFocused();
+  await expect(page.locator('[aria-live="polite"]')).toHaveText(SIGNED_OUT_NOTE);
+  await expect(page.getByRole("main").getByText(SIGNED_OUT_NOTE)).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Folders" })).toHaveCount(0);
   await expect(page.locator("[data-pc-state]")).toHaveCount(0);
@@ -54,10 +56,20 @@ test("a member's refused screen has Sign out too", async ({ page, archive }) => 
   archive.account = "member";
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Archive is for premium accounts" })).toBeVisible();
-  await page.getByRole("main").getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
-  await expect(page.getByText(SIGNED_OUT_NOTE)).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "Sign out" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeFocused();
+  await expect(page.locator('[aria-live="polite"]')).toHaveText(SIGNED_OUT_NOTE);
   expect(archive.count("api POST /api/auth/sign-out")).toBe(1);
+});
+
+test("a sign-in notice from a load that was signed in anyway doesn't show after a later Sign out", async ({ page, archive }) => {
+  archive.account = premium;
+  await page.goto("/#sign-in=failed");
+  await expect(page.getByRole("status")).toHaveText("Your PC is on");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("banner").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("main").getByText(SIGNED_OUT_NOTE)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("a sign-out the api didn't take says why and keeps the library", async ({ page, archive }) => {

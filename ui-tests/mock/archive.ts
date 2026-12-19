@@ -110,8 +110,6 @@ function bytesFor(mime: string): Rendition {
  */
 export class MockArchive {
   account: Account | "signed-out" | "member" = owner;
-  /** Where GET /api/auth/sign-in sends the page. */
-  signInGoesTo = "/#sign-in=unavailable";
   status: StatusResponse = { state: "on", checkedAt: new Date().toISOString(), maxAgeSeconds: 60 };
   folders: Folder[] = [publicRoot];
   assets = new Map<string, StoredAsset>();
@@ -323,7 +321,7 @@ export class MockArchive {
     const path = url.pathname;
     // The sign-in routes take anyone: start sends the page on, as the api does without OIDC; sign-out needs the Origin.
     if (method === "GET" && path === "/api/auth/sign-in") {
-      await route.fulfill({ status: 303, headers: { Location: this.signInGoesTo } });
+      await route.fulfill({ status: 303, headers: { Location: "/#sign-in=unavailable" } });
       return;
     }
     if (method === "POST" && path === "/api/auth/sign-out") {

@@ -1,11 +1,16 @@
+import { useEffect, useRef } from "react";
 import { SIGN_IN_NOTICE_TEXT, SIGN_IN_PATH, type SignInNotice } from "../auth.js";
 import type { SignOut } from "../hooks/useSignOut.js";
 import type { Session } from "../hooks/useSession.js";
+import { useAnnounce } from "./Announcer.js";
 import { buttonClass, primaryButtonClass } from "./ui.js";
+
+const SIGNED_OUT_NOTE = "You signed out of Archive. You may still be signed in at app.gahyki.com.";
 
 /**
  * What the page shows instead of the library when nobody admitted is signed in. notice: the callback's
- * #sign-in=… fragment, read once at load. After an Archive sign-out, the app.gahyki.com sign-in may still be live.
+ * #sign-in=… fragment, read once at load, and shown until an Archive sign-out, which makes it old news. After that
+ * sign-out the app.gahyki.com sign-in may still be live.
  */
 export function SessionGate({
   session,
@@ -18,6 +23,15 @@ export function SessionGate({
   signOut: SignOut;
   onRetry: () => void;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const announce = useAnnounce();
+  // Sign out removes the button that had the focus: it moves to the heading, and the note is announced.
+  useEffect(() => {
+    if (signOut.signedOut) {
+      heading.current?.focus();
+      announce(SIGNED_OUT_NOTE);
+    }
+  }, [signOut.signedOut, announce]);
   return (
     <main className="flex flex-1 items-center justify-center p-6">
       <div className="max-w-md space-y-4 text-center">
@@ -25,12 +39,12 @@ export function SessionGate({
           <p className="text-sm text-white/50">Loading…</p>
         ) : session.state === "signed-out" ? (
           <>
-            <h2 className="text-lg font-light text-white">You're not signed in</h2>
+            <h2 ref={heading} tabIndex={-1} className="text-lg font-light text-white focus:outline-hidden">
+              You're not signed in
+            </h2>
             <p className="text-sm text-white/60">Archive uses your app.gahyki.com account.</p>
-            {signOut.signedOut ? (
-              <p className="text-sm text-white/60">You signed out of Archive. You may still be signed in at app.gahyki.com.</p>
-            ) : null}
-            {notice ? (
+            {signOut.signedOut ? <p className="text-sm text-white/60">{SIGNED_OUT_NOTE}</p> : null}
+            {notice && !signOut.signedOut ? (
               <p role="alert" className="text-sm text-amber-200">
                 {SIGN_IN_NOTICE_TEXT[notice]}
               </p>
