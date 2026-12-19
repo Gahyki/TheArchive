@@ -3,7 +3,8 @@
 How the Archive runs once it leaves loopback: the web and the api on Vercel
 at archive.gahyki.com, Postgres on Neon, and later the store on the owner's
 machine behind an outbound-only tunnel. Section 4 is the first step, with
-sign-in closed; the store (sections 1 to 3) comes after real sign-in.
+sign-in from app.gahyki.com; the store (sections 1 to 3) comes after that
+sign-in is verified.
 Nothing here has been run there yet; "not verified" means nobody has tried
 it.
 
@@ -131,11 +132,12 @@ Not verified. What the tunnel must do:
 
 ## 4. Vercel and Neon
 
-The first deploy keeps sign-in closed: the web shell loads, `GET /api/health`
-answers 200, and every other api route refuses everyone. The database stays
-empty and there is no store. Real sign-in (OpenID Connect from
-app.gahyki.com) comes later, and the store and the grant key only after it
-is verified.
+The Archive runs on no host until people can sign in: TheWeb's OpenID
+Connect provider at app.gahyki.com is live first, the sign-in settings go in
+before the first deploy that can answer, and the domain is attached in the
+same sitting, so the first time archive.gahyki.com answers, owner and
+premium accounts can sign in. The database stays empty and there is no
+store; the store and the grant key come only after sign-in is verified.
 
 What the repo sets, in `vercel.json`:
 
@@ -150,22 +152,37 @@ What the repo sets, in `vercel.json`:
 Not verified on Vercel: services and the Container runtime (both Beta), the
 `git.deploymentEnabled` pattern, `check-web-build.sh` inside Vercel's build,
 the native build on Hobby's build machine (2 vCPU, 8 GB, 45 minutes),
-checked TLS to Neon from the native image, and Flyway on Neon's pooled URL.
+checked TLS to Neon from the native image, Flyway on Neon's pooled URL, and
+sign-in: the native image's HTTPS to app.gahyki.com, and how long a role's
+read takes when TheWeb's container or database has to start first.
 Checked locally: the image reaches a Postgres with TLS whose certificate
 it trusts and whose name matches, and stops at start when the certificate's
 name is wrong or its CA unknown.
 
 ### Steps
 
-1. Merge the PR to `main`.
-2. In Vercel: Add New, Project, import `Gahyki/TheArchive`.
+1. TheWeb first, in its checkout and its Vercel project (TheWeb's
+   `docs/owner-sign-in.md` has the details):
+   - Its provider is on: `OIDC_SIGNING_KEY` (from its `oidc:key`) and
+     `OIDC_CLIENTS` are set, Production only, sensitive.
+   - The Archive's client: `oidc:client archive
+     https://archive.gahyki.com/api/auth/callback` prints a new client secret
+     once, and the `OIDC_CLIENTS` entry with its hash. The entry goes in
+     TheWeb's `OIDC_CLIENTS`; the secret goes only in the Archive's
+     `ARCHIVE_OIDC_CLIENT_SECRET` (step 5), so keep it until then and nowhere
+     else. Redeploy TheWeb.
+   - `curl -s https://app.gahyki.com/api/oauth2/.well-known/openid-configuration`
+     gives a JSON document whose `issuer` is
+     `https://app.gahyki.com/api/oauth2`.
+2. Merge the PR to `main`.
+3. In Vercel: Add New, Project, import `Gahyki/TheArchive`.
    - Hobby works: the repo belongs to a user, not an organization.
    - Keep the repo root as Root Directory, and override no build setting;
      `vercel.json` sets them.
    - Importing starts a production build of `main` at once. Its api can't
-     answer yet (no `HOST`, `PORT` or database). That is expected, and no
-     domain is attached yet.
-3. In Vercel's Marketplace: Neon, create a new database. First check that
+     answer yet (no `HOST`, `PORT`, database or sign-in settings). That is
+     expected, and no domain is attached yet.
+4. In Vercel's Marketplace: Neon, create a new database. First check that
    the Free plan allows one more Neon project (not verified).
    - Free plan, region AWS us-east-1, next to Vercel's default region
      (iad1).
@@ -175,11 +192,11 @@ name is wrong or its CA unknown.
    - Neon Auth off, and preview branching off if it is offered.
    - Connect it to this project for Production only: untick Preview and
      Development.
-4. Settings, Environment Variables: the table below, and nothing from the
-   "Never set" list.
-5. Deployments: Redeploy the production deployment. Vercel applies changed
+5. Settings, Environment Variables: the table below, the sign-in settings
+   included, and nothing from the "Never set" list.
+6. Deployments: Redeploy the production deployment. Vercel applies changed
    settings only to new deployments.
-6. Within the hour (Hobby keeps runtime logs for 1 hour), read the logs:
+7. Within the hour (Hobby keeps runtime logs for 1 hour), read the logs:
    - Build: both services built. Note native-image's time and peak memory,
      its `Finished generating 'archive-api' in ...` and `Peak RSS` lines
      (locally, on a large machine: 47 s and 5.85 GB; nothing is measured on
@@ -187,17 +204,20 @@ name is wrong or its CA unknown.
      lines show the build flags took.
    - Runtime: first open the deployment's own URL with `/api/health` once,
      so a container starts and writes its log. Then: Flyway applied V1 and V2 (`Successfully applied 2
-     migrations`), `Tomcat started on port 8080`, no SSL error, and no
-     `Local sign-in` line. Flyway's `Unable to scan location:
+     migrations`), `OpenID Connect sign-in is on.`, `Tomcat started on port
+     8080`, no SSL error, and no `Local sign-in` line. Flyway's `Unable to scan location:
      /db/migration` warnings (four lines) come from the native image and
      show locally too; the migrations are still found.
-7. Settings, Domains: add `archive.gahyki.com` for Production. gahyki.com's
-   DNS isn't on Vercel, so add the record Vercel shows at the registrar, then
-   wait for "Valid Configuration".
-8. The checks below (After deploy).
-9. A week later, read Usage: Fast Origin Transfer, Active CPU, Provisioned
-   Memory and invocations. If the Archive and TheWeb share a Hobby account,
-   going over a limit can pause both.
+8. In the same sitting, Settings, Domains: add `archive.gahyki.com` for
+   Production. gahyki.com's DNS isn't on Vercel, so add the record Vercel
+   shows at the registrar, then wait for "Valid Configuration". Sign-in comes
+   back to that name (`ARCHIVE_OIDC_REDIRECT_URL`, and TheWeb's redirect URI
+   for the client), and the cookies are for it alone, so sign-in works from
+   then on and not on the deployment's own URL.
+9. The checks below (After deploy), a real sign-in among them.
+10. A week later, read Usage: Fast Origin Transfer, Active CPU, Provisioned
+    Memory and invocations. If the Archive and TheWeb share a Hobby account,
+    going over a limit can pause both.
 
 ### Environment variables
 
@@ -208,6 +228,11 @@ name is wrong or its CA unknown.
 | Production | `ARCHIVE_WEB_ORIGINS` | `https://archive.gahyki.com`, with no trailing slash | The one `Origin` the api takes on a POST, PUT, PATCH or DELETE. Unset, it is the loopback origins, so every write from the site gets 403 `origin_refused`. |
 | Production | `DATABASE_URL` | The Neon integration sets it. Leave it as Neon gives it: the pooled `postgresql://` URL, with `sslmode=require` | The api's Postgres, and a secret. The api makes it `sslmode=verify-full`, checked against the JDK's trust store, and stops at start if the URL has no `sslmode` or a weaker one. A `jdbc:` URL is used as it is, with none of these checks, so keep Neon's `postgresql://` one. |
 | Production | Neon's other names (`DATABASE_URL_UNPOOLED`, `PG...` and the like; which ones is not verified) | The Neon integration sets them | The api reads none of them. Leave them, in Production only: they hold the same password. |
+| Production | `ARCHIVE_OIDC_ISSUER` | `https://app.gahyki.com/api/oauth2` | The sign-in provider. The api takes its discovery document, ID tokens and callbacks only with exactly this issuer. |
+| Production | `ARCHIVE_OIDC_CLIENT_ID` | `archive` | The id in TheWeb's `OIDC_CLIENTS` (step 1). |
+| Production | `ARCHIVE_OIDC_CLIENT_SECRET` | The secret TheWeb's `oidc:client` printed (step 1) | A secret: mark it sensitive. TheWeb keeps only its hash. |
+| Production | `ARCHIVE_OIDC_REDIRECT_URL` | `https://archive.gahyki.com/api/auth/callback` | Where TheWeb sends the browser back: TheWeb's redirect URI for the client, exactly, on the origin in `ARCHIVE_WEB_ORIGINS`. Being https, it makes the cookies Secure and `__Host-`. |
+| Production | `ARCHIVE_SESSION_SECRET` | `openssl rand -base64 32`, made on a trusted machine | A secret: mark it sensitive. It seals the sign-in cookies, and must differ from the client secret. A new one signs everyone out of the Archive. |
 | Preview | none | | Only `main` deploys, so no preview is built, and a preview must never reach the production database. |
 | Development | none | | Nothing runs there, and `vercel env pull` would only copy what is there into a local file. |
 
@@ -217,10 +242,9 @@ build) are fine: neither the api nor the web reads them.
 Never set, in any environment:
 
 - `ARCHIVE_DEV_ACCOUNT`: local sign-in, only for a browser on the machine
-  where the api listens on loopback. With `HOST=0.0.0.0` the api ignores it
-  and refuses everyone; it must never be how anyone gets in.
-- `ARCHIVE_OIDC_ISSUER`: any value stops the api at start, since OIDC
-  sign-in isn't built yet.
+  where the api listens on loopback. With `ARCHIVE_OIDC_ISSUER` set it stops
+  the api at start, and with `HOST=0.0.0.0` the api ignores it; it must
+  never be how anyone gets in.
 - `ARCHIVE_API_PORT`: the image sets 8080, the port `PORT` names. Change one
   alone and Vercel sends requests to a port nothing listens on.
 - `ARCHIVE_WEB_PORT`, `ARCHIVE_STORE_PORT` and `ARCHIVE_STORE_INTERNAL_URL`:
@@ -243,15 +267,11 @@ Never set, in any environment:
   public app. The app reads none (`web/tests/vercelConfig.test.ts`), so one
   would be unused at best.
 - TheWeb's names (`TRUST_PROXY_HOPS`, `ALLOWED_HOSTS`, `APP_ORIGIN`,
-  `BETTER_AUTH_*`): the Archive reads none of them, so copied over they only
-  mislead.
+  `BETTER_AUTH_*`, `OIDC_*`): the Archive reads none of them, so copied over
+  they only mislead, and `OIDC_SIGNING_KEY` is TheWeb's private key.
 
 Later, not now (the api starts without them):
 
-- The OIDC settings, when sign-in from app.gahyki.com is built and tested:
-  `ARCHIVE_OIDC_ISSUER=https://app.gahyki.com`, plus a client id, a client
-  secret, the redirect URL and a session secret (names not chosen yet;
-  `archive.api.auth.Oidc`). Production only, the secrets as sensitive.
 - `ARCHIVE_STORE_URL=https://<STORE_HOST>`, once real sign-in is verified
   and the store runs behind its tunnel (sections 1 to 3). The web's CSP must
   then name the store's origin, and `vercel.json` can't, since the store's
@@ -275,6 +295,12 @@ The api:
 
 - Health: `curl -s $H/api/health` gives 200 and `{"status":"ok"}`. Use
   GET: a HEAD on health gets 401.
+- Sign-in's start: `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' $H/api/auth/sign-in`
+  gives 302 and `https://app.gahyki.com/api/oauth2/authorize?response_type=code&client_id=archive&...`.
+  A 503 means the api can't read TheWeb's discovery document; its log says
+  why, in a fixed sentence.
+- Sign-out: `curl -s -o /dev/null -w '%{http_code}\n' -X POST $H/api/auth/sign-out`
+  gives 403 without an `Origin`, and 204 with `-H "Origin: $H"`.
 - Every GET gets 401 `{"error":{"code":"unauthenticated",...}}`, with the
   api's own `content-security-policy: default-src 'none'; frame-ancestors
   'none'` and `cache-control: no-store`, which show the answer is the api's
@@ -312,13 +338,28 @@ The web:
 - One `/assets/...` file that `index.html` names gives 200 with `immutable`.
 - `/?folder=$U` gives 200 and the same `index.html`.
 - `/nope` gives 404 (no fallback, by design).
-- In a browser: "You're not signed in" and "Sign-in isn't set up yet.",
-  with no CSP errors in the console.
+- In a browser: "You're not signed in" and Sign in, with no CSP errors in
+  the console.
 - Whether `strict-transport-security` is on `/` and on `/api/health`. If `/`
   lacks it, add it to `web/csp.ts` and `vercel.json`.
 
+Sign-in, in a browser:
+
+- The owner: Sign in, then app.gahyki.com's sign-in (or straight through when
+  already signed in there), and back on archive.gahyki.com with the library
+  and the owner's email. The site's cookies: just
+  `__Host-archive-session`, HttpOnly, Secure, SameSite Lax.
+- A premium account, the same. A member gets "Archive is for premium
+  accounts", and Sign out there.
+- Sign out: the page says you may still be signed in at app.gahyki.com, and
+  `/api/me` in that browser gives 401.
+- Signed out at app.gahyki.com, a signed-in Archive tab is signed out
+  within about 5 minutes (a request after that gets 401).
+
 If the first start fails:
 
+- A message naming an `ARCHIVE_OIDC_*` or `ARCHIVE_SESSION_SECRET` setting:
+  fix that setting and redeploy. The message never holds the value.
 - An SSL error: check `DbHints` first (the native image's hint for pgjdbc's
   `DefaultJavaSSLFactory`). Never weaken `sslmode` to get past it.
 - Flyway can't take its lock on the pooled URL: run Flyway on the direct

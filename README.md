@@ -9,10 +9,10 @@ details; nothing opens until you press View. Owner and premium accounts get
 in; members don't.
 
 On Vercel at https://archive.gahyki.com once its setup is done
-([pc-setup.md](docs/pc-setup.md), section 4), with sign-in closed: the page
-loads, `GET /api/health` answers, and every other api route refuses
-everyone. Real sign-in and the store come later. Everything else runs
-locally, on loopback.
+([pc-setup.md](docs/pc-setup.md), section 4), with sign-in from
+app.gahyki.com (OpenID Connect; [architecture.md](docs/architecture.md),
+Accounts and access). The store comes later; until then it runs locally, on
+loopback, like everything else here.
 
 ## Layout
 
@@ -66,9 +66,10 @@ Then, in `.env`:
 
 - `DATABASE_URL=postgres://postgres:<that password>@127.0.0.1:5432/postgres`
 - `ARCHIVE_DEV_ACCOUNT=you@example.com:owner` (or `:premium`): local sign-in,
-  until sign-in from app.gahyki.com exists. Unset, every request is refused.
-  It admits only browsers on this machine, and only while the api listens on
-  loopback; never forward the web or api port while it is set.
+  without app.gahyki.com. Unset, every request is refused. It admits only
+  browsers on this machine, and only while the api listens on loopback; never
+  forward the web or api port while it is set. It and the `ARCHIVE_OIDC_*`
+  sign-in settings don't mix: both set stops the api.
 
 ## Run
 
@@ -106,6 +107,16 @@ ARCHIVE_E2E=1 scripts/ui.sh . local 4400 0     # and end-to-end on the real serv
 own Postgres, grant keys and store data dir and removes them after; its PC
 status spec stops and starts the store (about two minutes).
 `ARCHIVE_E2E=only` runs just the end-to-end specs.
+
+Sign-in through a TheWeb checkout's OpenID Connect provider, both from their
+committed HEADs (the TheWeb checkout needs its `node_modules`):
+
+```
+scripts/e2e-theweb.sh <theweb-checkout> local 4740    # ports 4740-4748; TheWeb's app host is app.localhost:4745
+ARCHIVE_E2E_SLOW=1 scripts/e2e-theweb.sh <theweb-checkout> local 4740    # and a TheWeb sign-out reaching the Archive (5 minutes)
+```
+
+`ARCHIVE_E2E_NATIVE=1` runs it on the api's native image.
 
 The api's native image, and the same end-to-end specs on it:
 
