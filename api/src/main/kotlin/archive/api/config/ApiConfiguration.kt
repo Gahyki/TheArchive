@@ -21,7 +21,10 @@ class ApiConfiguration {
     @Bean
     fun clock(): Clock = Clock.systemUTC()
 
-    /** A small pool: on Vercel each instance holds its own (use Neon's pooled URL there). */
+    /**
+     * A small pool: on Vercel each instance holds its own, through Neon's pooled URL, and lets go of
+     * idle connections after 10 s.
+     */
     @Bean
     fun dataSource(config: ApiConfig): DataSource {
         val url = DatabaseUrl.parse(config.databaseUrl ?: error("DATABASE_URL is not set; the api needs Postgres."))
@@ -30,10 +33,14 @@ class ApiConfiguration {
             username = url.user
             password = url.password
             maximumPoolSize = 5
+            minimumIdle = 0
+            idleTimeout = 10_000
             connectionTimeout = 5_000
             poolName = "archive"
             // Postgres errors then carry no row values (Detail, Where), so a logged one can't hold what was sent.
             addDataSourceProperty("logServerErrorDetail", "false")
+            // No server-side prepared statements: Neon's pooler may hand each transaction another connection.
+            addDataSourceProperty("prepareThreshold", "0")
         }
         return HikariDataSource(hikari)
     }

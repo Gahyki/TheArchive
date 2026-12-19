@@ -5,13 +5,15 @@ plugins {
 }
 
 // -Pnative adds GraalVM's plugin, for nativeCompile: the api as a native image (Vercel's Container
-// runtime later; see api/Dockerfile). Without it the build is the plain JVM one, with no AOT step in
+// runtime; see api/Dockerfile). Without it the build is the plain JVM one, with no AOT step in
 // bootJar or test.
 if (providers.gradleProperty("native").isPresent) {
     apply(plugin = libs.plugins.graalvm.native.get().pluginId)
     configure<org.graalvm.buildtools.gradle.dsl.GraalVMExtension> {
         binaries.named("main") {
             imageName = "archive-api"
+            // Fits Vercel's 8 GB build machine, and runs on any x86-64, not only x86-64-v3.
+            buildArgs.addAll("-J-Xmx5g", "-march=compatibility")
         }
     }
 }
