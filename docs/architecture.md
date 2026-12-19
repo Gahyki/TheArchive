@@ -5,18 +5,19 @@ files live on the owner's own machine. Folders, photos and videos from Apple
 and Android phones, PDFs and audio; tags for when a thing was made and who is
 in it; and a status that shows whether the owner's machine is on.
 
-The web app and the api will run on Vercel. File bytes never pass through
-Vercel: browsers send and fetch them straight to and from the store on the
-owner's machine, with short-lived grants the api signs. Today everything runs
-locally on loopback.
+The web app and the api deploy to Vercel, at archive.gahyki.com, with sign-in
+closed until real sign-in exists (`vercel.json`; [pc-setup.md](pc-setup.md),
+section 4). File bytes never pass through Vercel: browsers send and fetch
+them straight to and from the store on the owner's machine, with short-lived
+grants the api signs. The store isn't there yet; it runs locally on loopback.
 
 ## Parts
 
-| Part | Folder | Runs (later) | Job |
+| Part | Folder | Runs | Job |
 | --- | --- | --- | --- |
 | web | `web/`, `ui-tests/` | Vercel, static | React 19 + Vite + Tailwind single-page app (TypeScript). |
 | api | `api/` | Vercel Container runtime, GraalVM native image | Kotlin, Spring Boot. Accounts, metadata (Postgres), grants, PC status. Never in the upload or playback path (Vercel caps bodies near 4.5 MB). |
-| store | `store/` | The owner's machine, behind an outbound-only tunnel | Kotlin, Spring Boot on a normal JVM. Holds blobs under ids it makes, checks every grant, makes playable copies. |
+| store | `store/` | The owner's machine, behind an outbound-only tunnel (later) | Kotlin, Spring Boot on a normal JVM. Holds blobs under ids it makes, checks every grant, makes playable copies. |
 | grant | `grant/` | in the api and the store | The grant format both sides share. |
 | openapi | `openapi/` | tests and the web's types | The two specs (the contract), shared test cases, the spec checker. |
 
@@ -28,7 +29,7 @@ browser ── /api/* (JSON only) ──> api ──> Postgres (folders, assets,
    └──── bytes, with a grant (Authorization: Bearer, or ?grant=) ────────>  store ──> data dir
 ```
 
-- Metadata is in Postgres (Neon later; a throwaway `postgres:17-alpine`
+- Metadata is in Postgres (Neon on Vercel; a throwaway `postgres:17-alpine`
   locally), so browsing, details and tagging work while the store is off.
   Viewing and uploading need the store.
 - Blobs live only in the store, under ids it generates (32 lowercase hex).
@@ -140,8 +141,10 @@ browser.
   means loopback. `server.address` is ignored (`BindAddress` in each app).
 - No secrets in the repo: `.env` is ignored; `.env.example` has placeholders.
 - The web app has a strict CSP (`web/csp.ts`): scripts and styles from self;
-  media, images and fetches also from the store's origin (and images from
-  `data:`, for the page's empty favicon); no frames, objects or workers.
+  media, images and fetches also from the store's origin once there is a
+  store (and images from `data:`, for the page's empty favicon); no frames,
+  objects or workers. The deployed headers (`vercel.json`) have no store
+  yet, so every source is `'self'` (`web/tests/vercelConfig.test.ts`).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
   token CSRF is off because this replaces it; there are no cookies yet.
@@ -189,7 +192,9 @@ browser.
   Framework 7.1.1, Spring Security 7.2.1 and Spring Boot 4.2.1; read them
   again when one of them changes. pgjdbc logs query values only at TRACE,
   but a Postgres error's message can quote a row, so the api turns that off
-  (`logServerErrorDetail=false`) for the errors it logs. The api's
+  (`logServerErrorDetail=false`) for the errors it logs. Flyway's
+  `FlywayExecutor` is at WARN in the api: at INFO every start logs the
+  database's URL, with its host and name. The api's
   `AppHttpTest` and the store's `AppHttpTest` and `BlobsHttpTest` check
   Tomcat's pins and `PageNotFound` at INFO and at DEBUG. `OddRequestsHttpTest`
   in each app sends a broad corpus of malformed and odd requests
@@ -393,7 +398,10 @@ For route code:
 - `Clock` is a bean; use it instead of `Instant.now()` so tests can move time.
 
 Config (`ApiConfig`, all from env): `HOST`, `ARCHIVE_API_PORT` (4301),
-`DATABASE_URL` (required, `postgres://...`, never logged),
+`DATABASE_URL` (required, `postgres://...`, never logged; off loopback it
+needs `sslmode=require` or `verify-full`, and the api then connects with
+`sslmode=verify-full` against the JDK's trust store, `DatabaseUrl`; a
+`jdbc:` URL is taken as it is),
 `ARCHIVE_STORE_URL` (as browsers reach the store), `ARCHIVE_STORE_INTERNAL_URL`
 (as the api does), `ARCHIVE_WEB_ORIGINS`, `ARCHIVE_MAX_FILE_BYTES`. Bad values
 stop start-up with a message naming the variable, never its value.
@@ -793,11 +801,18 @@ the answers it asks for itself; a store spec checks the error answers too.
   on GraalVM 25 (locally `mise exec java@graalvm-community-25.0.2 --`); the
   binary is `api/build/native/nativeCompile/archive-api`. `-Pnative` is
   needed: without it the build is the plain JVM one, with no AOT step.
-  `api/Dockerfile` builds the same in GraalVM's image and runs it on Debian
-  slim as a non-root user; it sets no `HOST`, so the api listens on loopback
-  inside the container until a deploy sets `HOST` on purpose.
-  `scripts/api-image.sh <name> <port>` builds the image and checks it answers
-  health and refuses sign-in, published on 127.0.0.1 only. Jackson's Kotlin
+  `api/Dockerfile` builds the same in GraalVM's image, under a UTF-8 locale
+  (the binary decodes its environment with the charset it was built under),
+  and runs it on Debian slim as a non-root user; it sets no `HOST`, so the
+  api listens on loopback inside the container until a deploy sets `HOST` on
+  purpose (Vercel's Production settings: `HOST=0.0.0.0`, and `PORT=8080`, the
+  image's `ARCHIVE_API_PORT`). native-image runs with `-J-Xmx5g`, for
+  Vercel's 8 GB build machine, and `-march=compatibility`, so the binary runs
+  on any x86-64. `scripts/api-image.sh <name> <port>` builds the image and
+  checks it answers health and refuses sign-in, published on 127.0.0.1 only;
+  the api shares its Postgres container's network, so it reaches Postgres on
+  loopback, without TLS. `DbHints` lets pgjdbc make the TLS socket factory
+  `DatabaseUrl` names off loopback (`DefaultJavaSSLFactory`). Jackson's Kotlin
   module needs reflection hints in the native image: `JsonShapeHints` gives
   them to every class in `archive.api.contract` and `archive.api.storeclient`
   and to Kotlin's empty collections; a new JSON shape elsewhere needs adding
@@ -870,12 +885,13 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 
 ## Later (no redesign needed)
 
-- The api on Vercel's Container runtime as its native image (`api/Dockerfile`,
-  built and checked in CI, not deployed); the web as static files. Not
-  verified: how Vercel's Container runtime passes the port and expects the
-  listener, so `HOST` and `ARCHIVE_API_PORT` are set at deploy time. The
-  status cache moves to a shared KV behind its interface.
-- Neon for Postgres: the pooled URL for the api.
+- Real sign-in (OIDC, Accounts and access). Until then the deployed api
+  refuses everyone but `/api/health`.
+- The store's origin in the deployed CSP: it can't be in `vercel.json`
+  (the leak guard), so the web's headers must take it from a Vercel setting
+  at build or request time (`vercel.ts`, or a header transform that reads a
+  setting); neither is tried. The status cache moves to a shared KV behind
+  its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
   tunnel. Its `.env` there holds the data dir and the public key only.
