@@ -28,7 +28,13 @@ const common = {
   ARCHIVE_WEB_ORIGINS: `${webUrl},http://localhost:${webPort}`,
 };
 /** What only the api may hold: the store and the web get them blank, as on the PC (scripts/ui.sh gives Postgres's password to docker alone). */
-const apiSecrets = { DATABASE_URL: "", ARCHIVE_GRANT_PRIVATE_KEY: "", ARCHIVE_DEV_ACCOUNT: "" };
+const apiSecrets = {
+  DATABASE_URL: "",
+  ARCHIVE_GRANT_PRIVATE_KEY: "",
+  ARCHIVE_DEV_ACCOUNT: "",
+  ARCHIVE_OIDC_CLIENT_SECRET: "",
+  ARCHIVE_SESSION_SECRET: "",
+};
 
 const webServer = {
   command: `npx vite build && npx vite preview --host 127.0.0.1 --port ${webPort} --strictPort`,

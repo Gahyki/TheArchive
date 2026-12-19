@@ -8,7 +8,14 @@ import { storeControlPort, storePort, storeProxyPort } from "../ports.ts";
 const HOST = "127.0.0.1";
 
 // As on the PC: the store gets none of the api's secrets, nor the database's password (scripts/ui.sh keeps that to docker).
-for (const name of ["DATABASE_URL", "ARCHIVE_GRANT_PRIVATE_KEY", "ARCHIVE_DEV_ACCOUNT", "POSTGRES_PASSWORD"]) {
+for (const name of [
+  "DATABASE_URL",
+  "ARCHIVE_GRANT_PRIVATE_KEY",
+  "ARCHIVE_DEV_ACCOUNT",
+  "ARCHIVE_OIDC_CLIENT_SECRET",
+  "ARCHIVE_SESSION_SECRET",
+  "POSTGRES_PASSWORD",
+]) {
   if (process.env[name]) {
     throw new Error(`The e2e store's env holds ${name}.`);
   }
