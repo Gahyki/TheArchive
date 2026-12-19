@@ -21,11 +21,12 @@ import java.util.concurrent.TimeUnit
  * userinfo refused, another sub, claims accountFrom refuses, a member role)
  * ends the session at once; no answer, a timeout, a 5xx or a 429 gets one
  * more try (one for the whole read, refresh and userinfo together), all
- * within 10 s, then ends it too. Only a refused token goes unlogged. A session read again carries
- * a new cookie (the new refresh token, the time of this read). Parallel
- * requests with the same cookie share one read on this instance. The
- * sign-in routes never read again: sign-out revokes the token the cookie
- * holds. An ended or bad session is refused, and its cookie cleared.
+ * within 10 s, then ends it too. Every failed call is logged but a refused
+ * token. A session read again carries a new cookie (the new refresh token,
+ * the time of this read). Parallel requests with the same cookie share one
+ * read on this instance. The sign-in routes never read again: sign-out
+ * revokes the token the cookie holds. An ended or bad session is refused,
+ * and its cookie cleared.
  */
 class OidcResolver(
     private val client: OidcClient,

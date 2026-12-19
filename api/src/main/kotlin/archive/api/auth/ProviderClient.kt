@@ -59,9 +59,10 @@ class ProviderTokens(val accessToken: String, val refreshToken: String, val idTo
  * answers. No redirects; answers over 64 KiB are refused; each call's
  * timeout covers all of it, the discovery document and keys it may need first
  * included. The discovery document is fetched when first needed and kept once
- * one checks out; its issuer must be ARCHIVE_OIDC_ISSUER exactly and every endpoint on the issuer's origin,
- * so the client secret never goes anywhere else. The keys are kept too,
- * fetched again for an unknown kid at most once a minute.
+ * one checks out; its issuer must be ARCHIVE_OIDC_ISSUER exactly and every
+ * endpoint on the issuer's origin, so the client secret never goes anywhere
+ * else. The keys are kept too, fetched again for an unknown kid at most once
+ * a minute.
  */
 class ProviderClient(
     private val settings: OidcSettings,
