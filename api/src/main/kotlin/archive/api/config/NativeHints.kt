@@ -1,6 +1,7 @@
 package archive.api.config
 
 import org.springframework.aot.hint.BindingReflectionHintsRegistrar
+import org.springframework.aot.hint.MemberCategory
 import org.springframework.aot.hint.RuntimeHints
 import org.springframework.aot.hint.RuntimeHintsRegistrar
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider
@@ -39,5 +40,16 @@ class JsonShapeHints : RuntimeHintsRegistrar {
                 .mapNotNull { it.beanClassName }
                 .map { ClassUtils.resolveClassName(it, classLoader) }
         }
+    }
+}
+
+/** For the native image: pgjdbc makes its TLS socket factory from the class name in sslfactory (DatabaseUrl). */
+class DbHints : RuntimeHintsRegistrar {
+    override fun registerHints(hints: RuntimeHints, classLoader: ClassLoader?) {
+        hints.reflection().registerTypeIfPresent(classLoader, SSL_FACTORY, MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS)
+    }
+
+    companion object {
+        const val SSL_FACTORY = "org.postgresql.ssl.DefaultJavaSSLFactory"
     }
 }

@@ -8,7 +8,11 @@ that shows whether the owner's machine is on. Selecting a file shows its
 details; nothing opens until you press View. Owner and premium accounts get
 in; members don't.
 
-Not deployed yet: everything runs locally, on loopback.
+On Vercel at https://archive.gahyki.com once its setup is done
+([pc-setup.md](docs/pc-setup.md), section 4), with sign-in closed: the page
+loads, `GET /api/health` answers, and every other api route refuses
+everyone. Real sign-in and the store come later. Everything else runs
+locally, on loopback.
 
 ## Layout
 
@@ -23,8 +27,8 @@ Not deployed yet: everything runs locally, on loopback.
   spec checker
 - `scripts/` local dev, checks, the leak guard
 - `docs/` [architecture.md](docs/architecture.md) (design, contracts,
-  security and leak rules) and [pc-setup.md](docs/pc-setup.md) (the owner's
-  machine and Vercel, later)
+  security and leak rules) and [pc-setup.md](docs/pc-setup.md) (Vercel and
+  Neon, and the owner's machine later)
 
 ## Prerequisites
 

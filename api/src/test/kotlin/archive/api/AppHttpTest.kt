@@ -6,6 +6,8 @@ import archive.api.testing.TestAccounts
 import archive.openapi.LongChunkedBody
 import archive.openapi.RawRequests
 import archive.openapi.RequestCheck
+import com.zaxxer.hikari.HikariDataSource
+import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
@@ -18,6 +20,7 @@ import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.web.filter.FormContentFilter
 import org.springframework.web.multipart.MultipartResolver
 import java.net.InetAddress
+import java.net.URI
 import java.net.Socket
 import java.util.UUID
 import kotlin.test.Test
@@ -278,6 +281,25 @@ class AppHttpTest : ApiHttpTest() {
         val messages = generateSequence(error as Throwable) { it.cause }.map { it.message.orEmpty() }.toList()
         assertTrue(messages.any { "folders_sibling_name" in it }, messages.toString())
         assertFalse(messages.any { "rowmark" in it }, messages.toString())
+    }
+
+    @Test
+    fun `the pool prepares nothing on the server and lets go of idle connections, for Neon's pooler`() {
+        val pool = context.getBean(HikariDataSource::class.java)
+        assertEquals("0", pool.dataSourceProperties.getProperty("prepareThreshold"))
+        assertEquals(0, pool.minimumIdle)
+        assertEquals(10_000, pool.idleTimeout)
+        assertEquals(5, pool.maximumPoolSize)
+    }
+
+    @Test
+    fun `Flyway's lines name neither the database's host nor its name`(output: CapturedOutput) {
+        val pool = context.getBean(HikariDataSource::class.java)
+        val url = URI(pool.jdbcUrl.removePrefix("jdbc:"))
+        Flyway.configure().dataSource(pool).locations("classpath:db/migration").load().migrate()
+        for (mark in listOf(url.path.removePrefix("/"), "${url.host}:${url.port}", "jdbc:postgresql")) {
+            assertFalse(mark in output.all, "the log holds $mark: ${output.all.takeLast(2000)}")
+        }
     }
 
     @Test

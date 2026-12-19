@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Usage: scripts/api-image.sh <name> <port>
 # Builds the api's native image (api/Dockerfile) and checks it starts: a throwaway Postgres on a
-# private Docker network (no port published), the api on that network published on
-# 127.0.0.1:<port> only, with HOST=0.0.0.0 inside the container. /api/health must answer
+# private Docker network, and the api in that container's network, so it reaches Postgres on
+# loopback (off loopback the api needs TLS, which this Postgres has none of), with HOST=0.0.0.0.
+# Only the api's port is published, on 127.0.0.1:<port>. /api/health must answer
 # {"status":"ok"}, and /api/me must refuse (local sign-in never works off loopback). The containers
 # and the network are removed at the end, and the image archive-api-<name> is kept for the next
 # run; the password is random and never printed. Prints image=rc.
@@ -34,13 +35,13 @@ POSTGRES_PASSWORD=$(openssl rand -hex 16)
 export POSTGRES_PASSWORD
 if docker build -q -f api/Dockerfile -t "$IMAGE" . > /dev/null &&
   docker network create "$NETWORK" > /dev/null &&
-  docker run --rm -d --name "$DB" --network "$NETWORK" -e POSTGRES_PASSWORD "$POSTGRES_IMAGE" > /dev/null; then
+  docker run --rm -d --name "$DB" --network "$NETWORK" -p "127.0.0.1:$PORT:8080" -e POSTGRES_PASSWORD "$POSTGRES_IMAGE" > /dev/null; then
   for _ in $(seq 1 60); do
     docker exec "$DB" pg_isready -h 127.0.0.1 -U postgres -q 2> /dev/null && break
     sleep 1
   done
-  DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$DB:5432/postgres" docker run -d --name "$API" --network "$NETWORK" \
-    -p "127.0.0.1:$PORT:8080" -e HOST=0.0.0.0 -e DATABASE_URL -e ARCHIVE_DEV_ACCOUNT=owner@example.com:owner "$IMAGE" > /dev/null
+  DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable" docker run -d --name "$API" \
+    --network "container:$DB" -e HOST=0.0.0.0 -e DATABASE_URL -e ARCHIVE_DEV_ACCOUNT=owner@example.com:owner "$IMAGE" > /dev/null
   for _ in $(seq 1 30); do
     curl -fsS "http://127.0.0.1:$PORT/api/health" > /dev/null 2>&1 && break
     sleep 1

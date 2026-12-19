@@ -96,6 +96,67 @@ class ConfigTest {
     }
 
     @Test
+    fun `loopback and jdbc URLs pass through as they are`() {
+        assertEquals("jdbc:postgresql://localhost/app", DatabaseUrl.parse("postgres://u:fake-pw@localhost/app").jdbcUrl)
+        assertEquals(
+            "jdbc:postgresql://[::1]:5432/app?sslmode=disable&channel_binding=disable",
+            DatabaseUrl.parse("postgresql://u:fake-pw@[::1]:5432/app?sslmode=disable&channel_binding=disable").jdbcUrl,
+        )
+        val jdbc = "jdbc:postgresql://db.example.com/app?sslmode=disable"
+        assertEquals(DatabaseUrl(jdbc, null, null), DatabaseUrl.parse(jdbc))
+    }
+
+    @Test
+    fun `a database off loopback is reached only with its certificate checked against the JDK's trust store`() {
+        val neon = DatabaseUrl.parse(
+            "postgresql://neondb_owner:fake-secret@ep-example-123456-pooler.us-east-1.aws.neon.example/neondb" +
+                "?sslmode=require&channel_binding=require",
+        )
+        assertEquals(
+            "jdbc:postgresql://ep-example-123456-pooler.us-east-1.aws.neon.example/neondb" +
+                "?channelBinding=require&sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory",
+            neon.jdbcUrl,
+        )
+        assertEquals("neondb_owner", neon.user)
+        assertEquals("fake-secret", neon.password)
+        assertEquals(
+            "jdbc:postgresql://db.example.com:6543/app?options=x&sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory",
+            DatabaseUrl.parse(
+                "postgres://u:fake-pw@db.example.com:6543/app?sslmode=verify-ca&sslfactory=org.postgresql.ssl.NonValidatingFactory&options=x",
+            ).jdbcUrl,
+        )
+    }
+
+    @Test
+    fun `a database off loopback with no sslmode, or a weaker one, stops start-up, and the message shows no part of the URL`() {
+        val weak = listOf("?sslmode=disable", "?sslmode=allow", "?sslmode=prefer", "?sslmode=REQUIRE", "?sslmode=require&sslmode=disable")
+        for (query in listOf("", "?channel_binding=require", "?sslmode=") + weak) {
+            val error = assertFailsWith<IllegalArgumentException>(query) {
+                DatabaseUrl.parse("postgres://u:fake-secret@db.example.com/app$query")
+            }
+            for (named in listOf("DATABASE_URL", "require", "verify-ca", "verify-full")) {
+                assertTrue(named in error.message.orEmpty(), error.message)
+            }
+            for (part in listOf("fake-secret", "db.example.com", "/app")) {
+                assertFalse(part in error.message.orEmpty(), error.message)
+            }
+        }
+        val inQuery = assertFailsWith<IllegalArgumentException> { DatabaseUrl.parse("postgres://u@db.example.com/app?password=fake-secret&sslmode=prefer") }
+        assertFalse("fake-secret" in inQuery.message.orEmpty(), inQuery.message)
+    }
+
+    @Test
+    fun `the host, port and database come only from before the query, so a loopback URL can't reach another server`() {
+        val params = listOf("host=db.example.com", "Host=db.example.com", "PGHOST=db.example.com", "port=6543", "dbname=other", "service=other")
+        for (param in params) {
+            val error = assertFailsWith<IllegalArgumentException>(param) {
+                DatabaseUrl.parse("postgres://u:fake-secret@127.0.0.1:5432/app?$param")
+            }
+            assertFalse("db.example.com" in error.message.orEmpty() || "fake-secret" in error.message.orEmpty(), error.message)
+        }
+    }
+
+    @Test
     fun `env values follow the shared cases`() {
         val cases = TestJson.mapper.readTree(javaClass.getResource("/openapi/cases/env.json")!!.readText())
         fun value(case: JsonNode) = case.path("value").takeUnless { it.isNull }?.asString()
