@@ -108,7 +108,13 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
         if (started == null || !started.isLive(now) || iss != oidc.settings.issuer || state == null || !sameText(state, started.state)) {
             return null
         }
-        if (error != null || code == null || !ProviderClient.isToken(code)) {
+        if (error != null) {
+            if (error in ProviderClient.OAUTH_ERRORS && error != "access_denied") {
+                log.warn("Sign-in failed: the provider sent back {}.", error)
+            }
+            return null
+        }
+        if (code == null || !ProviderClient.isToken(code)) {
             return null
         }
         val tokens = try {

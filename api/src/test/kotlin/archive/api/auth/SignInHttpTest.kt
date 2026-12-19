@@ -203,6 +203,22 @@ class SignInHttpTest : OidcHttpTest() {
     }
 
     @Test
+    fun `an error the provider sends back is logged once the state checks out, but for access_denied and codes that aren't standard`(output: CapturedOutput) {
+        val start = output.all.length
+        fun sentBack(error: String, started: Started = start(), state: String = started.state) =
+            assertFailed(callback("error=$error&code=fake-code-1&state=${encode(state)}&iss=${encode(provider.issuer)}", started.cookie))
+        sentBack("temporarily_unavailable")
+        sentBack("server_error", state = start().state)
+        sentBack("access_denied")
+        sentBack("login_required")
+        sentBack("fake-error")
+        val warnings = OddRequests.warnings(output.all.substring(start))
+        assertEquals(1, warnings.size, warnings.toString())
+        assertTrue("Sign-in failed: the provider sent back temporarily_unavailable." in warnings.single(), warnings.toString())
+        assertEquals(0, provider.count(TOKEN))
+    }
+
+    @Test
     fun `a session is read again once its role is 5 minutes old, and the new cookie survives an error answer`() {
         val first = signIn()
         clock.now = clock.now.plus(Duration.ofMinutes(5))

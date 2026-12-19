@@ -361,7 +361,10 @@ Sign-in, in a browser:
   state that doesn't match, a code already used, or app.gahyki.com refusing
   the account leave no line). `The provider answered 401 (invalid_client) to
   the token request.` means `ARCHIVE_OIDC_CLIENT_SECRET` isn't the secret
-  whose hash TheWeb's `OIDC_CLIENTS` holds for `archive`.
+  whose hash TheWeb's `OIDC_CLIENTS` holds for `archive`. `Sign-in failed:
+  the provider sent back temporarily_unavailable.` means app.gahyki.com
+  couldn't check the account (as when its database is down) or had too many
+  sign-ins from one address in a few seconds (its own log doesn't show that).
 
 If the first start fails:
 

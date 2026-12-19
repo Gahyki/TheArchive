@@ -315,7 +315,8 @@ class ProviderClient(
 
         /** RFC 6750's b64token, the form a Bearer header carries. */
         private val TOKEN = Regex("^[A-Za-z0-9._~+/-]+=*$")
-        private val OAUTH_ERRORS = setOf(
+        /** The standard OAuth error codes, the only ones a log line names. */
+        val OAUTH_ERRORS = setOf(
             "invalid_request",
             "invalid_client",
             "invalid_grant",
