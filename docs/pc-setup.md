@@ -356,8 +356,10 @@ Sign-in, in a browser:
   `/api/me` in that browser gives 401.
 - Signed out at app.gahyki.com, a signed-in Archive tab is signed out
   within about 5 minutes (a request after that gets 401).
-- A sign-in that ends at "Sign-in didn't work. Try again." leaves a WARN in
-  the api's log saying why. `The provider answered 401 (invalid_client) to
+- When sign-ins keep ending at "Sign-in didn't work. Try again.", read the
+  api's log: a WARN names what the provider or its ID token got wrong (a
+  state that doesn't match, a code already used, or app.gahyki.com refusing
+  the account leave no line). `The provider answered 401 (invalid_client) to
   the token request.` means `ARCHIVE_OIDC_CLIENT_SECRET` isn't the secret
   whose hash TheWeb's `OIDC_CLIENTS` holds for `archive`.
 

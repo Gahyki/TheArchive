@@ -715,8 +715,8 @@ sentences, with the provider's OAuth error code when it is a standard one:
 never a code, a state, a token, a cookie or a secret. A failed call to the
 provider is a WARN, but for a refused code or token (`invalid_grant` from the
 token endpoint, 401 from userinfo), which is how a used code or an ended
-session shows; so a wrong client secret shows at every sign-in and every read
-as "The provider answered 401 (invalid_client) to the token request."
+session shows; so a wrong client secret shows as "The provider answered 401
+(invalid_client) to the token request."
 
 The web: Sign in is a link to the start route (`web/src/auth.ts`). The
 callback's `#sign-in=failed` or `#sign-in=unavailable` is read once at load,
