@@ -224,25 +224,44 @@ test("a member gets a session, then the refused screen and its Sign out", async 
   }
 });
 
-test("signing out at TheWeb ends the Archive session once its role is 5 minutes old", async ({ browser, request }) => {
+test("once a role is 5 minutes old it is read again: a live sign-in goes on with a new cookie, one signed out at TheWeb ends", async ({
+  browser,
+  request,
+}) => {
   test.skip(!SLOW, "ARCHIVE_E2E_SLOW=1 runs it: it waits more than 5 minutes");
   test.setTimeout(10 * 60_000);
-  const { context, page } = await newSite(browser);
-  try {
-    await page.goto("/");
-    await signIn(page, await newPremium(request));
+  const kept = await newSite(browser);
+  const ended = await newSite(browser);
+  const held = async (context: BrowserContext) => {
     const [cookie] = await context.cookies(ARCHIVE_WEB);
-    const roleReadAt = Number(openCookie(cookie?.value ?? "", "session", SESSION_COOKIE).roleReadAt);
-    await signOutAtTheWeb(page);
+    return openCookie(cookie?.value ?? "", "session", SESSION_COOKIE);
+  };
+  try {
+    for (const { page } of [kept, ended]) {
+      await page.goto("/");
+      await signIn(page, await newPremium(request));
+    }
+    const before = await held(kept.context);
+    const readAt = Math.max(Number(before.roleReadAt), Number((await held(ended.context)).roleReadAt));
+    await signOutAtTheWeb(ended.page);
     // Within the 5 minutes the role read at sign-in still counts.
-    expect((await me(page)).status()).toBe(200);
-    await page.waitForTimeout(Math.max(0, (roleReadAt + 5 * 60 + 10) * 1000 - Date.now()));
-    expect((await me(page)).status()).toBe(401);
-    expect(await archiveCookies(context)).toEqual([]);
-    await page.reload();
-    await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
+    expect((await me(ended.page)).status()).toBe(200);
+    await ended.page.waitForTimeout(Math.max(0, (readAt + 5 * 60 + 10) * 1000 - Date.now()));
+
+    expect((await me(kept.page)).status()).toBe(200);
+    const after = await held(kept.context);
+    never.add("a refresh token", after.rt as string);
+    expect(after.rt).not.toBe(before.rt);
+    expect(Number(after.roleReadAt)).toBeGreaterThan(Number(before.roleReadAt));
+    expect(after).toMatchObject({ sub: before.sub, email: before.email, role: "premium", signedInAt: before.signedInAt });
+
+    expect((await me(ended.page)).status()).toBe(401);
+    expect(await archiveCookies(ended.context)).toEqual([]);
+    await ended.page.reload();
+    await expect(ended.page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
   } finally {
-    await context.close();
+    await kept.context.close();
+    await ended.context.close();
   }
 });
 
