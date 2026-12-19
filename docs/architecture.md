@@ -676,24 +676,29 @@ answered: the refresh grant, then userinfo with the new access token, which
 must name the same `sub`, and whose claims go through `Oidc.accountFrom`. A
 clear no (`invalid_grant`, userinfo refused, another `sub`, claims it
 refuses, a member role) ends the session at once (401, and the cookie
-cleared). No answer, a timeout, a 5xx or a 429 gets one more try, each call
-within 5 s and all of it within 10 s, then ends it too. A good read rewrites
+cleared). No answer, a timeout, a 5xx or a 429 gets one more try, one for
+the whole read (refresh and userinfo together), each call within 5 s and all
+of it within 10 s, then ends it too. A good read rewrites
 the cookie (the new refresh token, the time it was read). Parallel requests
 with the same cookie share one read on an instance, and those that come
 within 30 s after take its outcome. The sign-in routes never read again. So a
 sign-out at app.gahyki.com, `owner:sign-out`, a member's removal or a role
 change reaches the Archive within 5 minutes, and an app.gahyki.com that
 doesn't answer signs Archive users out at their next read. Until then a
-session cookie is good on its own, a copied one too, even after Sign out.
+session cookie is good on its own, a copied one too, even after Sign out. If
+sign-out's revoke didn't work (the api's WARN "Sign-out cleared the session,
+but the provider didn't revoke its tokens"), a copied cookie is read again and
+stays good until its 24 hours, app.gahyki.com's session or a role change end
+it.
 
 `ProviderClient`: HTTP/1.1 only (on plain http the JDK's HTTP/2 default sends
 an h2c Upgrade that a Vite preview never answers), no redirects, answers over
-64 KiB refused, a timeout per call. The discovery document is fetched once
-and kept: its issuer must be the setting exactly, and every endpoint and
-`jwks_uri` on the issuer's own origin, so the client secret goes nowhere
-else. The keys are kept too, fetched again for an unknown `kid` at most once
-a minute. The client's id and secret go in `Authorization: Basic`, each
-form-url-encoded first (RFC 6749 2.3.1).
+64 KiB refused, 5 s per call. The discovery document is fetched when first
+needed and kept once one checks out: its issuer must be the setting exactly,
+and every endpoint and `jwks_uri` on the issuer's own origin, so the client
+secret goes nowhere else. The keys are kept too, fetched again for an unknown
+`kid` at most once a minute. The client's id and secret go in
+`Authorization: Basic`, each form-url-encoded first (RFC 6749 2.3.1).
 
 `IdToken`: RS256 only, checked with the JDK's `Signature`. The header is
 exactly `alg` RS256 and `kid` (and `typ` JWT), so `none`, HS256, `crit` and
@@ -706,21 +711,28 @@ never checked, and only a verified one is taken (TheWeb sends
 `email_verified` true for every account it admits). The cookies' payloads and
 the provider's answers are JSON trees, never classes Jackson reflects on, so
 `JsonShapeHints` needs nothing for them. Sign-in's log lines are fixed
-sentences, at WARN only for the provider's trouble: never a code, a state, a
-token, a cookie or a secret.
+sentences, with the provider's OAuth error code when it is a standard one:
+never a code, a state, a token, a cookie or a secret. A failed call to the
+provider is a WARN, but for a refused code or token (`invalid_grant` from the
+token endpoint, 401 from userinfo), which is how a used code or an ended
+session shows; so a wrong client secret shows at every sign-in and every read
+as "The provider answered 401 (invalid_client) to the token request."
 
 The web: Sign in is a link to the start route (`web/src/auth.ts`). The
 callback's `#sign-in=failed` or `#sign-in=unavailable` is read once at load,
 taken out of the address and shown on the signed-out page ("Sign-in didn't
-work. Try again.", "Sign-in isn't set up yet."). Sign out, in the header and
-on the refused page, POSTs sign-out, then shows the signed-out page.
+work. Try again.", "Sign-in isn't set up yet."), until an Archive sign-out.
+Sign out, in the header and on the refused page, POSTs sign-out, then shows
+the signed-out page, with the focus on its heading and its note announced.
 
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
-and every call to the provider, a read of the role included; CI doesn't run
-it. UNVERIFIED: its HTTPS to app.gahyki.com, and how long a read takes when
-app.gahyki.com's container or database has to start first, which the 10 s
-must cover.
+and every call to the provider, a read of the role and sign-out's revoke
+included; CI doesn't run it. UNVERIFIED: its HTTPS to app.gahyki.com, and how
+long a call takes when app.gahyki.com's container or database has to start
+first, which a read's 10 s must cover, and so must the 5 s each call gets at
+start and callback (a new instance's first start fetches the discovery
+document too).
 
 `AccessPolicy` (`archive.api.access`) is the one place that decides what an
 account can see and do with folders and assets: `admits(account)` and
@@ -890,13 +902,15 @@ api reaches `app.localhost` as a browser does; Java takes its IPv4 address
 first, where the preview listens). `ui-tests/e2e-theweb/` then covers: a
 premium account through TheWeb's form (password and a TOTP code from the
 fixture's secret, each step used once) and back signed in, with just the
-session cookie and its flags; an Archive sign-out, 401 after; a second sign-in
-straight through; a forged callback state signing nobody in, and the state
-cookie gone after one try; the owner; a member's refused page; and no
-secret, code, state, nonce, verifier, refresh token or cookie in either
-server's log. `ARCHIVE_E2E_SLOW=1` adds a sign-out at TheWeb that ends the
-Archive session once its role is 5 minutes old; `ARCHIVE_E2E_NATIVE=1` runs
-the api's native image.
+session cookie and its flags; an Archive sign-out, 401 after, and TheWeb
+refusing the session's last refresh token (so the revoke happened); a second
+sign-in straight through; a forged callback state signing nobody in, and the
+state cookie gone after one try; the owner; a member's refused page; no page
+error at either site; and no secret, code, state, nonce, verifier, refresh
+token or cookie in either server's log. `ARCHIVE_E2E_SLOW=1` adds a sign-out
+at TheWeb and a move to member there (the fixture's `/test-only/role`), each
+ending the Archive session once its role is 5 minutes old;
+`ARCHIVE_E2E_NATIVE=1` runs the api's native image.
 
 ## Running and checking
 

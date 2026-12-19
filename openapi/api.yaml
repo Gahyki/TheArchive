@@ -11,6 +11,9 @@ info:
     or premium account: 401 unauthenticated without sign-in, 403 forbidden for
     members) or "sign-in" (the sign-in routes: anyone, signed in or not; a
     browser navigates to start and callback, and the app POSTs sign-out).
+    With OpenID Connect sign-in, any answer may also carry Set-Cookie
+    (SetCookie): a session whose role was read again gets its new cookie,
+    and an ended one is cleared.
     Every POST, PUT, PATCH and DELETE also needs an Origin from
     ARCHIVE_WEB_ORIGINS (403 origin_refused). A request body over 64 KiB is
     413 payload_too_large on every route. Every answer has Cache-Control:

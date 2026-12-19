@@ -17,7 +17,8 @@ loopback, like everything else here.
 ## Layout
 
 - `web/` React + Vite + Tailwind app (TypeScript); `ui-tests/` its Playwright
-  tests, `ui-tests/e2e/` the end-to-end ones against the real servers
+  tests, `ui-tests/e2e/` the end-to-end ones against the real servers,
+  `ui-tests/e2e-theweb/` the sign-in through a real TheWeb
 - `api/` Kotlin Spring Boot api: accounts, folders and files in Postgres,
   grants, the PC status; `api/Dockerfile` its GraalVM native image
 - `store/` Kotlin Spring Boot file store (the owner's machine later); see

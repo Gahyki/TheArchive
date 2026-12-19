@@ -152,9 +152,10 @@ What the repo sets, in `vercel.json`:
 Not verified on Vercel: services and the Container runtime (both Beta), the
 `git.deploymentEnabled` pattern, `check-web-build.sh` inside Vercel's build,
 the native build on Hobby's build machine (2 vCPU, 8 GB, 45 minutes),
-checked TLS to Neon from the native image, Flyway on Neon's pooled URL, and
-sign-in: the native image's HTTPS to app.gahyki.com, and how long a role's
-read takes when TheWeb's container or database has to start first.
+checked TLS to Neon from the native image, and Flyway on Neon's pooled URL.
+UNVERIFIED for sign-in: the native image's HTTPS to app.gahyki.com, and how
+long a call takes when TheWeb's container or database has to start first,
+which a role's read must fit in 10 s, and start and callback in 5 s a call.
 Checked locally: the image reaches a Postgres with TLS whose certificate
 it trusts and whose name matches, and stops at start when the certificate's
 name is wrong or its CA unknown.
@@ -163,9 +164,9 @@ name is wrong or its CA unknown.
 
 1. TheWeb first, in its checkout and its Vercel project (TheWeb's
    `docs/owner-sign-in.md` has the details):
-   - Its provider is on: `OIDC_SIGNING_KEY` (from its `oidc:key`) and
-     `OIDC_CLIENTS` are set, Production only, sensitive.
-   - The Archive's client: `oidc:client archive
+   - Its provider is on: `OIDC_SIGNING_KEY` (from `npm run oidc:key` in its
+     checkout) and `OIDC_CLIENTS` are set, Production only, sensitive.
+   - The Archive's client: `npm run oidc:client archive
      https://archive.gahyki.com/api/auth/callback` prints a new client secret
      once, and the `OIDC_CLIENTS` entry with its hash. The entry goes in
      TheWeb's `OIDC_CLIENTS`; the secret goes only in the Archive's
@@ -355,6 +356,10 @@ Sign-in, in a browser:
   `/api/me` in that browser gives 401.
 - Signed out at app.gahyki.com, a signed-in Archive tab is signed out
   within about 5 minutes (a request after that gets 401).
+- A sign-in that ends at "Sign-in didn't work. Try again." leaves a WARN in
+  the api's log saying why. `The provider answered 401 (invalid_client) to
+  the token request.` means `ARCHIVE_OIDC_CLIENT_SECRET` isn't the secret
+  whose hash TheWeb's `OIDC_CLIENTS` holds for `archive`.
 
 If the first start fails:
 
