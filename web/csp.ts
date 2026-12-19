@@ -1,18 +1,20 @@
 /**
- * Response headers for the built web app (vite preview now, vercel.json later).
+ * Response headers for the built web app: vite preview's, with the local store, and vercel.json's,
+ * with null (no store yet), which web/tests/vercelConfig.test.ts keeps equal.
  * The store is the only other origin the page may reach: for grant-bearing
  * fetches, images and media. PDFs open in a new tab on the store's origin.
  * data: in img-src is for the page's empty favicon.
  */
-export function webSecurityHeaders(storeUrl: string): Record<string, string> {
-  const store = new URL(storeUrl).origin;
+export function webSecurityHeaders(storeUrl: string | null): Record<string, string> {
+  const store = storeUrl === null ? null : new URL(storeUrl).origin;
+  const sources = (...own: string[]) => [...own, ...(store === null ? [] : [store])].join(" ");
   const directives = [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self'",
-    `img-src 'self' data: ${store}`,
-    `media-src 'self' ${store}`,
-    `connect-src 'self' ${store}`,
+    `img-src ${sources("'self'", "data:")}`,
+    `media-src ${sources("'self'")}`,
+    `connect-src ${sources("'self'")}`,
     "font-src 'self'",
     "object-src 'none'",
     "frame-src 'none'",
@@ -20,7 +22,7 @@ export function webSecurityHeaders(storeUrl: string): Record<string, string> {
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    ...(store.startsWith("https:") ? ["upgrade-insecure-requests"] : []),
+    ...(store?.startsWith("https:") ? ["upgrade-insecure-requests"] : []),
   ];
   return {
     "Content-Security-Policy": directives.join("; "),

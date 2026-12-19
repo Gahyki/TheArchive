@@ -18,6 +18,7 @@ playwright-report/
 *.tsbuildinfo
 
 # Local configuration and secrets
+.vercel/
 .env
 .env.*
 !.env.example
