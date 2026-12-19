@@ -46,7 +46,7 @@ data class DatabaseUrl(val jdbcUrl: String, val user: String?, val password: Str
         private fun verifiedTls(params: List<Pair<String, String>>): String {
             val modes = params.filter { it.first == "sslmode" }.map { it.second }
             require(modes.isNotEmpty() && modes.all { it in TLS_MODES }) {
-                "DATABASE_URL must set sslmode=require or verify-full for a database that isn't on loopback."
+                "DATABASE_URL must set sslmode=require, verify-ca or verify-full for a database that isn't on loopback."
             }
             val kept = params.filter { it.first != "sslmode" && it.first != "sslfactory" }
                 .map { (name, value) -> (if (name == "channel_binding") "channelBinding" else name) to value }

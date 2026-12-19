@@ -134,7 +134,9 @@ class ConfigTest {
             val error = assertFailsWith<IllegalArgumentException>(query) {
                 DatabaseUrl.parse("postgres://u:fake-secret@db.example.com/app$query")
             }
-            assertTrue("DATABASE_URL" in error.message.orEmpty(), error.message)
+            for (named in listOf("DATABASE_URL", "require", "verify-ca", "verify-full")) {
+                assertTrue(named in error.message.orEmpty(), error.message)
+            }
             for (part in listOf("fake-secret", "db.example.com", "/app")) {
                 assertFalse(part in error.message.orEmpty(), error.message)
             }

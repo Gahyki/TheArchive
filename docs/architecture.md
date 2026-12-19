@@ -399,9 +399,12 @@ For route code:
 
 Config (`ApiConfig`, all from env): `HOST`, `ARCHIVE_API_PORT` (4301),
 `DATABASE_URL` (required, `postgres://...`, never logged; off loopback it
-needs `sslmode=require` or `verify-full`, and the api then connects with
-`sslmode=verify-full` against the JDK's trust store, `DatabaseUrl`; a
-`jdbc:` URL is taken as it is),
+needs `sslmode=require`, `verify-ca` or `verify-full`, and the api then
+connects with `sslmode=verify-full` against the JDK's trust store,
+`DatabaseUrl`; a `postgres://` URL may not set `host`, `port`, `dbname` or
+`service` as parameters, in any case or with a `PG` prefix, loopback
+included, since pgjdbc would take them over the URL's own host; a `jdbc:`
+URL is taken as it is),
 `ARCHIVE_STORE_URL` (as browsers reach the store), `ARCHIVE_STORE_INTERNAL_URL`
 (as the api does), `ARCHIVE_WEB_ORIGINS`, `ARCHIVE_MAX_FILE_BYTES`. Bad values
 stop start-up with a message naming the variable, never its value.
