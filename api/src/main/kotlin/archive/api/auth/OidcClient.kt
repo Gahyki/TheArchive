@@ -29,6 +29,9 @@ class OidcClient(val settings: OidcSettings, val provider: ProviderClient) {
         /** How long a role read from the provider is taken as it is. */
         val ROLE_FRESH_FOR: Duration = Duration.ofMinutes(5)
 
+        /** Each call to the provider, at sign-in and when the role is read again. */
+        val CALL_TIMEOUT: Duration = Duration.ofSeconds(5)
+
         /** Verified claims (or userinfo) as the Map Oidc.accountFrom reads: text and true/false as they are. */
         fun claims(node: ObjectNode): Map<String, Any?> = node.properties().associate { (name, value) ->
             name to when {
@@ -127,7 +130,5 @@ class SignInState(val state: String, val nonce: String, val verifier: String, va
         }
     }
 }
-
-private fun JsonNode.text(name: String): String? = get(name)?.takeIf { it.isString }?.stringValue()
 
 private fun JsonNode.seconds(name: String): Long? = get(name)?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()

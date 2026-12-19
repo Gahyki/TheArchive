@@ -260,6 +260,15 @@ class ConfigTest {
     }
 
     @Test
+    fun `a session secret that spells the client secret's bytes another way stops the api too`() {
+        val short = "fake-client-secret-" + "a".repeat(24)
+        assertEquals(43, short.length)
+        val named = listOf("ARCHIVE_SESSION_SECRET", "ARCHIVE_OIDC_CLIENT_SECRET")
+        assertStops(oidcEnv + mapOf("ARCHIVE_OIDC_CLIENT_SECRET" to short, "ARCHIVE_SESSION_SECRET" to "$short="), named, short)
+        assertStops(oidcEnv + ("ARCHIVE_SESSION_SECRET" to clientSecret.replace('-', '+')), named, clientSecret)
+    }
+
+    @Test
     fun `a missing or bad OIDC setting stops the api, and the message names the variable, never its value`() {
         val bad = listOf(
             "ARCHIVE_OIDC_ISSUER" to "http://app.gahyki.com/api/oauth2",

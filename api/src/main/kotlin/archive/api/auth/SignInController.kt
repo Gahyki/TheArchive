@@ -13,7 +13,6 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 
@@ -42,7 +41,7 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
     fun start(response: HttpServletResponse) {
         val oidc = signIn.oidc ?: return seeOther(response, UNAVAILABLE)
         val endpoints = try {
-            oidc.provider.endpoints(CALL_TIMEOUT)
+            oidc.provider.endpoints(OidcClient.CALL_TIMEOUT)
         } catch (error: ProviderException) {
             log.warn("Sign-in couldn't start: {}", error.message)
             throw ApiException(503, ErrorCode.SIGN_IN_UNAVAILABLE, "Sign-in isn't answering right now. Try again in a moment.")
@@ -91,7 +90,7 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
         val session = Cookies.values(request, oidc.session.name).singleOrNull()?.let { Session.from(oidc.session.open(it)) }
         if (session != null) {
             try {
-                oidc.provider.revoke(session.refreshToken, CALL_TIMEOUT)
+                oidc.provider.revoke(session.refreshToken, OidcClient.CALL_TIMEOUT)
             } catch (error: ProviderException) {
                 log.warn("Sign-out cleared the session, but the provider didn't revoke its tokens: {}", error.message)
             }
@@ -113,12 +112,12 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
             return null
         }
         val tokens = try {
-            oidc.provider.exchangeCode(code, started.verifier, CALL_TIMEOUT)
+            oidc.provider.exchangeCode(code, started.verifier, OidcClient.CALL_TIMEOUT)
         } catch (failure: ProviderException) {
             return failed(failure)
         }
         val claims = try {
-            IdToken.verify(tokens.idToken ?: return null, { oidc.provider.key(it, CALL_TIMEOUT) }, oidc.settings.issuer, oidc.settings.clientId, started.nonce, now)
+            IdToken.verify(tokens.idToken ?: return null, { oidc.provider.key(it, OidcClient.CALL_TIMEOUT) }, oidc.settings.issuer, oidc.settings.clientId, started.nonce, now)
         } catch (failure: ProviderException) {
             return failed(failure)
         } catch (refusal: IdTokenRefusal) {
@@ -133,9 +132,9 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
         return Session(account.sub, account.email, account.role, tokens.refreshToken, now.epochSecond, now.epochSecond)
     }
 
-    /** A clear no to the code (used, expired, another client's) is the caller's; anything else is the provider's, and logged. */
+    /** A refused code (used, expired, another client's) is the caller's; anything else is the provider's or the setup's, and logged. */
     private fun failed(failure: ProviderException): Session? {
-        if (failure.transient || failure.status !in 400..499) {
+        if (!failure.tokenRefused) {
             log.warn("Sign-in failed: {}", failure.message)
         }
         return null
@@ -152,9 +151,6 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
         const val UNAVAILABLE = "/#sign-in=unavailable"
         const val SCOPE = "openid email"
 
-        /** Each provider call; a callback makes at most two (the code, then the keys when they aren't kept yet). */
-        val CALL_TIMEOUT: Duration = Duration.ofSeconds(5)
-
         private const val SET_COOKIE = "Set-Cookie"
         private val random = SecureRandom()
         private val base64url = Base64.getUrlEncoder().withoutPadding()
@@ -166,8 +162,5 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
 
         /** Only unreserved characters stay as they are; a space is %20. */
         private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
-
-        private fun sameText(sent: String, expected: String): Boolean =
-            MessageDigest.isEqual(sent.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
     }
 }

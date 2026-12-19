@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit
  * access token, which must name the same sub. A clear no (invalid_grant,
  * userinfo refused, another sub, claims accountFrom refuses, a member role)
  * ends the session at once; no answer, a timeout, a 5xx or a 429 gets one
- * more try, all within 10 s, then ends it too. A session read again carries
+ * more try (one for the whole read, refresh and userinfo together), all
+ * within 10 s, then ends it too. Only a refused token goes unlogged. A session read again carries
  * a new cookie (the new refresh token, the time of this read). Parallel
  * requests with the same cookie share one read on this instance. The
  * sign-in routes never read again: sign-out revokes the token the cookie
@@ -30,7 +31,7 @@ class OidcResolver(
     private val client: OidcClient,
     private val clock: Clock,
     private val budget: Duration = BUDGET,
-    private val callTimeout: Duration = CALL_TIMEOUT,
+    private val callTimeout: Duration = OidcClient.CALL_TIMEOUT,
     private val log: (String) -> Unit = { logger.warn(it) },
 ) : AccountResolver {
     private val flights = ConcurrentHashMap<String, Flight>()
@@ -59,6 +60,9 @@ class OidcResolver(
     }
 
     private fun ended() = Resolution.Refused(Refusal.SESSION_ENDED, listOf(client.clear(client.session)))
+
+    /** How many reads' outcomes this instance holds now. */
+    internal fun readsKept(): Int = flights.size
 
     private fun readAgain(session: Session, now: Instant): Outcome {
         flights.values.removeIf { it.isOld(now) }
@@ -105,7 +109,7 @@ class OidcResolver(
             val renewed = Session(account.sub, account.email, account.role, tokens.refreshToken, session.signedInAt, clock.instant().epochSecond)
             Outcome.Renewed(account, renewed, client.session.seal(renewed.toJson()))
         } catch (error: ProviderException) {
-            if (error.transient || error.status !in 400..499) {
+            if (!error.tokenRefused) {
                 log("A session ended because reading its role again failed: ${error.message}")
             }
             Outcome.Ended
@@ -150,7 +154,6 @@ class OidcResolver(
 
         /** The whole read, a retry included (D6). */
         val BUDGET: Duration = Duration.ofSeconds(10)
-        val CALL_TIMEOUT: Duration = Duration.ofSeconds(5)
 
         /** Requests already on their way with the old cookie when a read ends take its outcome for this long. */
         val SHARED_FOR: Duration = Duration.ofSeconds(30)

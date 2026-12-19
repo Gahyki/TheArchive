@@ -1,18 +1,13 @@
 package archive.api.auth
 
 import tools.jackson.core.JacksonException
-import tools.jackson.core.StreamReadFeature
-import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.security.GeneralSecurityException
-import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.Signature
 import java.security.interfaces.RSAPublicKey
 import java.time.Instant
-import java.util.Base64
 
 /** Why an ID token was refused. The detail names checks only, never the token or a claim's text. */
 enum class IdTokenProblem {
@@ -51,13 +46,6 @@ object IdToken {
     const val ALGORITHM = "RS256"
 
     private val HEADER_MEMBERS = setOf("alg", "kid", "typ")
-    private val BASE64URL = Regex("^[A-Za-z0-9_-]+$")
-    private val encoder = Base64.getUrlEncoder().withoutPadding()
-    private val decoder = Base64.getUrlDecoder()
-    private val json: JsonMapper = JsonMapper.builder()
-        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-        .build()
 
     /** The claims of a token that passes every check. keyFor gives the issuer's key for a kid, or null when it has none. */
     fun verify(token: String, keyFor: (String) -> PublicKey?, issuer: String, clientId: String, nonce: String, now: Instant): ObjectNode {
@@ -70,11 +58,11 @@ object IdToken {
         }
         val header = readObject(decode(parts[0], "header"), "header")
         val payload = decode(parts[1], "payload")
-        val kid = header.get("kid")?.takeIf { it.isString }?.stringValue()
+        val kid = header.text("kid")
         if (!HEADER_MEMBERS.containsAll(header.propertyNames()) ||
-            header.get("alg")?.takeIf { it.isString }?.stringValue() != ALGORITHM ||
+            header.text("alg") != ALGORITHM ||
             kid.isNullOrEmpty() ||
-            (header.has("typ") && header.get("typ")?.takeIf { it.isString }?.stringValue() != "JWT")
+            (header.has("typ") && header.text("typ") != "JWT")
         ) {
             throw IdTokenRefusal(IdTokenProblem.HEADER, "the header is not exactly alg $ALGORITHM and a kid, with typ JWT at most")
         }
@@ -107,12 +95,8 @@ object IdToken {
             else -> null
         }
         val azp = claims.get("azp")
-        return single?.takeIf { it.isString }?.stringValue() == clientId &&
-            (azp == null || azp.takeIf { it.isString }?.stringValue() == clientId)
+        return single?.takeIf { it.isString }?.stringValue() == clientId && (azp == null || claims.text("azp") == clientId)
     }
-
-    private fun sameText(sent: String?, expected: String): Boolean =
-        sent != null && MessageDigest.isEqual(sent.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
 
     /** The JDK throws for a signature of the wrong length; that is a no too. */
     private fun verifies(key: RSAPublicKey, signingInput: String, signature: ByteArray): Boolean = try {
@@ -125,24 +109,17 @@ object IdToken {
     }
 
     /** Only the canonical unpadded form, so one token has one spelling. */
-    private fun decode(part: String, what: String): ByteArray {
-        val bytes = if (BASE64URL.matches(part)) runCatching { decoder.decode(part) }.getOrNull() else null
-        if (bytes == null || encoder.encodeToString(bytes) != part) {
-            throw IdTokenRefusal(IdTokenProblem.MALFORMED, "the $what is not base64url")
-        }
-        return bytes
-    }
+    private fun decode(part: String, what: String): ByteArray =
+        canonicalBase64url(part) ?: throw IdTokenRefusal(IdTokenProblem.MALFORMED, "the $what is not base64url")
 
     private fun readObject(bytes: ByteArray, what: String): ObjectNode {
         val node = try {
-            json.readTree(bytes)
+            strictJson.readTree(bytes)
         } catch (_: JacksonException) {
             null
         }
         return node as? ObjectNode ?: throw IdTokenRefusal(IdTokenProblem.MALFORMED, "the $what is not a JSON object")
     }
-
-    private fun JsonNode.text(claim: String): String? = get(claim)?.takeIf { it.isString }?.stringValue()
 
     private fun JsonNode.long(claim: String): Long =
         get(claim)?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.longValue()

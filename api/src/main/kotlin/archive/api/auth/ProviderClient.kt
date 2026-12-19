@@ -3,10 +3,7 @@ package archive.api.auth
 import archive.api.storeclient.AnswerTooLarge
 import archive.api.storeclient.CappedBody
 import tools.jackson.core.JacksonException
-import tools.jackson.core.StreamReadFeature
-import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigInteger
 import java.net.URI
@@ -29,15 +26,20 @@ import java.util.concurrent.locks.ReentrantLock
 /**
  * A call to the provider that gave no answer to use. transient: no answer,
  * a timeout, a 5xx or a 429, where one more try may work; otherwise a clear
- * no. The message is a fixed sentence, never a token or what the provider sent.
+ * no. The message is a fixed sentence, never a token or what the provider
+ * sent; for an answer, it names the HTTP status and the OAuth error code when
+ * that is a standard one.
  */
 class ProviderException(
     message: String,
     val transient: Boolean,
-    /** The provider's HTTP status, when it answered. */
-    val status: Int? = null,
-    /** The answer's OAuth error code, when it is one of the standard ones. */
-    val error: String? = null,
+    /**
+     * The provider refused the code or token sent, not the client: invalid_grant
+     * from the token endpoint (a used or expired code, a revoked or expired
+     * refresh token) or 401 from userinfo. That is how sessions end, so it isn't
+     * logged; any other no is the setup's, and is.
+     */
+    val tokenRefused: Boolean = false,
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
@@ -56,8 +58,8 @@ class ProviderTokens(val accessToken: String, val refreshToken: String, val idTo
  * JDK's HTTP/2 default sends an h2c Upgrade, which Vite's preview never
  * answers. No redirects; answers over 64 KiB are refused; each call's
  * timeout covers all of it, the discovery document and keys it may need first
- * included. The discovery document is fetched once and kept; its issuer must
- * be ARCHIVE_OIDC_ISSUER exactly and every endpoint on the issuer's origin,
+ * included. The discovery document is fetched when first needed and kept once
+ * one checks out; its issuer must be ARCHIVE_OIDC_ISSUER exactly and every endpoint on the issuer's origin,
  * so the client secret never goes anywhere else. The keys are kept too,
  * fetched again for an unknown kid at most once a minute.
  */
@@ -120,9 +122,9 @@ class ProviderClient(
         val body = readObject(expectOk(send(post(endpoints(deadline).token, form), deadline, Call.TOKEN), Call.TOKEN), Call.TOKEN)
         val access = body.text("access_token")?.takeIf(::isToken)
         val refresh = body.text("refresh_token")?.takeIf(::isToken)
-        val idToken = body.text("id_token")?.takeIf { it.length <= IdToken.MAX_LENGTH }
+        val idToken = body.text("id_token")
         if (!"Bearer".equals(body.text("token_type"), ignoreCase = true) || access == null || refresh == null || (withIdToken && idToken == null)) {
-            throw notUnderstood(Call.TOKEN, 200)
+            throw notUnderstood(Call.TOKEN)
         }
         return ProviderTokens(access, refresh, idToken.takeIf { withIdToken })
     }
@@ -172,13 +174,13 @@ class ProviderClient(
         val url = endpoints(deadline).jwks
         keysAskedAt = clock.instant()
         val doc = readObject(expectOk(send(HttpRequest.newBuilder(url).GET(), deadline, Call.KEYS), Call.KEYS), Call.KEYS)
-        val entries = doc.get("keys")?.takeIf { it.isArray && it.size() <= MAX_KEYS } ?: throw notUnderstood(Call.KEYS, 200)
+        val entries = doc.get("keys")?.takeIf { it.isArray && it.size() <= MAX_KEYS } ?: throw notUnderstood(Call.KEYS)
         val found = linkedMapOf<String, RSAPublicKey>()
         for (entry in entries) {
             val kid = entry.text("kid") ?: continue
             val key = rsaKey(entry) ?: continue
             if (found.put(kid, key) != null) {
-                throw notUnderstood(Call.KEYS, 200)
+                throw notUnderstood(Call.KEYS)
             }
         }
         keys = found
@@ -190,18 +192,13 @@ class ProviderClient(
         if (entry.text("kty") != "RSA" || (entry.has("use") && entry.text("use") != "sig") || (entry.has("alg") && entry.text("alg") != IdToken.ALGORITHM)) {
             return null
         }
-        val n = entry.text("n")?.let(::canonical)?.takeIf { it.isNotEmpty() && it[0] != 0.toByte() } ?: return null
-        val e = entry.text("e")?.let(::canonical) ?: return null
+        val n = entry.text("n")?.let(::canonicalBase64url)?.takeIf { it.isNotEmpty() && it[0] != 0.toByte() } ?: return null
+        val e = entry.text("e")?.let(::canonicalBase64url) ?: return null
         val modulus = BigInteger(1, n)
         if (modulus.bitLength() !in MIN_KEY_BITS..MAX_KEY_BITS || !e.contentEquals(F4)) {
             return null
         }
         return KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(modulus, BigInteger(1, e))) as RSAPublicKey
-    }
-
-    private fun canonical(part: String): ByteArray? {
-        val bytes = if (BASE64URL.matches(part)) runCatching { decoder.decode(part) }.getOrNull() else null
-        return bytes?.takeIf { encoder.encodeToString(it) == part }
     }
 
     private fun post(url: URI, form: List<Pair<String, String>>): HttpRequest.Builder {
@@ -228,9 +225,8 @@ class ProviderClient(
             pending.cancel(true)
             throw ProviderException("The provider did not answer ${call.what} in time.", transient = true, cause = error)
         } catch (error: ExecutionException) {
-            val tooLarge = error.cause as? AnswerTooLarge
-            if (tooLarge != null) {
-                throw ProviderException("The provider's answer to ${call.what} is too large.", transient = false, status = tooLarge.status, cause = error)
+            if (error.cause is AnswerTooLarge) {
+                throw ProviderException("The provider's answer to ${call.what} is too large.", transient = false, cause = error)
             }
             throw ProviderException("The provider did not answer ${call.what}.", transient = true, cause = error)
         }
@@ -243,28 +239,29 @@ class ProviderClient(
             return answer
         }
         val error = if (answer.contentType == "application/json") {
-            runCatching { json.readTree(answer.body).get("error")?.takeIf { it.isString }?.stringValue() }.getOrNull()?.takeIf { it in OAUTH_ERRORS }
+            runCatching { strictJson.readTree(answer.body).text("error") }.getOrNull()?.takeIf { it in OAUTH_ERRORS }
         } else {
             null
         }
         val transient = answer.status in 500..599 || answer.status == 429
-        throw ProviderException("The provider answered ${answer.status} to ${call.what}.", transient, answer.status, error)
+        val tokenRefused = (call == Call.TOKEN && error == "invalid_grant") || (call == Call.USERINFO && answer.status == 401)
+        val code = error?.let { " ($it)" }.orEmpty()
+        throw ProviderException("The provider answered ${answer.status}$code to ${call.what}.", transient, tokenRefused)
     }
 
     private fun readObject(answer: Answer, call: Call): ObjectNode {
         if (answer.contentType != "application/json" && !(call == Call.KEYS && answer.contentType == "application/jwk-set+json")) {
-            throw notUnderstood(call, answer.status)
+            throw notUnderstood(call)
         }
         val node = try {
-            json.readTree(answer.body)
+            strictJson.readTree(answer.body)
         } catch (_: JacksonException) {
             null
         }
-        return node as? ObjectNode ?: throw notUnderstood(call, answer.status)
+        return node as? ObjectNode ?: throw notUnderstood(call)
     }
 
-    private fun notUnderstood(call: Call, status: Int) =
-        ProviderException("The provider's answer to ${call.what} was not understood.", transient = false, status = status)
+    private fun notUnderstood(call: Call) = ProviderException("The provider's answer to ${call.what} was not understood.", transient = false)
 
     private fun <T> locked(deadline: Deadline, call: Call, block: () -> T): T {
         val acquired = try {
@@ -303,8 +300,6 @@ class ProviderClient(
         REVOKE("the revoke request"),
     }
 
-    private fun JsonNode.text(name: String): String? = get(name)?.takeIf { it.isString }?.stringValue()
-
     companion object {
         const val MAX_ANSWER_BYTES = 64 * 1024
         val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
@@ -319,7 +314,6 @@ class ProviderClient(
 
         /** RFC 6750's b64token, the form a Bearer header carries. */
         private val TOKEN = Regex("^[A-Za-z0-9._~+/-]+=*$")
-        private val BASE64URL = Regex("^[A-Za-z0-9_-]+$")
         private val OAUTH_ERRORS = setOf(
             "invalid_request",
             "invalid_client",
@@ -334,12 +328,6 @@ class ProviderClient(
             "server_error",
             "temporarily_unavailable",
         )
-        private val encoder = Base64.getUrlEncoder().withoutPadding()
-        private val decoder = Base64.getUrlDecoder()
-        private val json: JsonMapper = JsonMapper.builder()
-            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-            .build()
 
         fun httpClient(): HttpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)

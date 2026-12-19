@@ -21,8 +21,9 @@ import archive.api.contract.Role
  *   AccessPolicy.admits, until that read ends it.
  * - access uses only sub and role; email is shown (as the uploader), never
  *   checked, and only a verified one is taken.
- * - with a session cookie, any cross-site GET that changes state would need
- *   CSRF protection beyond the Origin check (there are none).
+ * - CSRF: every POST, sign-out too, needs the Origin check; the only GETs
+ *   that change anything are start and callback, and the callback signs in
+ *   only with the state its state cookie holds.
  */
 object Oidc {
     /** The ID token (or userinfo) claim that carries TheWeb's role: owner, premium or member. */

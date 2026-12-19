@@ -107,7 +107,7 @@ class ProviderClientTest {
                 exchange.responseHeaders.add("Location", "${provider.issuer}/elsewhere")
                 answer(exchange, 302, null)
             }
-            assertEquals(302, refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }.status)
+            assertEquals("The provider answered 302 to the userinfo request.", refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }.message)
             assertEquals(0, provider.count("/api/oauth2/elsewhere"))
         }
     }
@@ -116,11 +116,14 @@ class ProviderClientTest {
     fun `no answer, a timeout, a 5xx or a 429 may work on another try, and the timeout covers the whole call`() {
         val closedPort = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
         val nobody = ProviderClient(OidcFixtures.settings("http://127.0.0.1:$closedPort/api/oauth2"), clock)
-        assertNull(refused(transient = true) { nobody.endpoints(timeout) }.status)
+        assertEquals("The provider did not answer the discovery request.", refused(transient = true) { nobody.endpoints(timeout) }.message)
         withProvider { provider, client ->
             for (status in listOf(500, 502, 503, 504, 429)) {
                 provider.on(TOKEN) { exchange, _ -> answer(exchange, status, mapOf("error" to "temporarily_unavailable")) }
-                assertEquals(status, refused(transient = true) { client.refresh("fake-refresh-token-0", timeout) }.status)
+                assertEquals(
+                    "The provider answered $status (temporarily_unavailable) to the token request.",
+                    refused(transient = true) { client.refresh("fake-refresh-token-0", timeout) }.message,
+                )
             }
             provider.on(TOKEN) { exchange, _ ->
                 exchange.responseHeaders.add("Content-Type", "application/json")
@@ -154,26 +157,34 @@ class ProviderClientTest {
     }
 
     @Test
-    fun `a refusal is a clear no, with the standard OAuth error code when there is one`() {
+    fun `a refusal is a clear no, with the standard OAuth error code when there is one, and only a refused token is the session's`() {
         withProvider { provider, client ->
             provider.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant", "error_description" to "fake-refresh-token used")) }
             val grant = refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }
-            assertEquals(400, grant.status)
-            assertEquals("invalid_grant", grant.error)
-            assertFalse("used" in grant.message.orEmpty())
+            assertEquals("The provider answered 400 (invalid_grant) to the token request.", grant.message)
+            assertTrue(grant.tokenRefused)
+            assertTrue(refused(transient = false) { client.exchangeCode("fake-code-1", "fake-verifier", timeout) }.tokenRefused)
             provider.on(TOKEN) { exchange, _ -> answer(exchange, 401, mapOf("error" to "invalid_client")) }
-            assertEquals("invalid_client", refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }.error)
+            val client401 = refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }
+            assertEquals("The provider answered 401 (invalid_client) to the token request.", client401.message)
+            assertFalse(client401.tokenRefused)
             provider.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "made_up_by_someone")) }
-            assertNull(refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }.error)
+            val madeUp = refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }
+            assertEquals(listOf("The provider answered 400 to the token request.", false), listOf(madeUp.message, madeUp.tokenRefused))
             provider.on(TOKEN) { exchange, _ -> answer(exchange, 400, """{"error":"invalid_grant"}""", "text/plain") }
-            assertNull(refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }.error)
+            val plain = refused(transient = false) { client.refresh("fake-refresh-token-0", timeout) }
+            assertEquals(listOf("The provider answered 400 to the token request.", false), listOf(plain.message, plain.tokenRefused))
             provider.on(USERINFO) { exchange, _ ->
                 exchange.responseHeaders.add("WWW-Authenticate", "Bearer error=\"invalid_token\"")
                 answer(exchange, 401, null)
             }
-            assertEquals(401, refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }.status)
-            provider.on(REVOKE) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_request")) }
-            assertEquals(400, refused(transient = false) { client.revoke("fake-refresh-token-0", timeout) }.status)
+            val userinfo = refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }
+            assertEquals(listOf("The provider answered 401 to the userinfo request.", true), listOf(userinfo.message, userinfo.tokenRefused))
+            provider.on(USERINFO) { exchange, _ -> answer(exchange, 403, mapOf("error" to "insufficient_scope")) }
+            assertFalse(refused(transient = false) { client.userinfo("fake-access-token-1", timeout) }.tokenRefused)
+            provider.on(REVOKE) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant")) }
+            val revoke = refused(transient = false) { client.revoke("fake-refresh-token-0", timeout) }
+            assertEquals(listOf("The provider answered 400 (invalid_grant) to the revoke request.", false), listOf(revoke.message, revoke.tokenRefused))
         }
     }
 
@@ -182,7 +193,7 @@ class ProviderClientTest {
         withProvider { provider, client ->
             val padded = """{"issuer":"${provider.issuer}","padding":"${"a".repeat(1_000_000)}"}"""
             provider.on(DISCOVERY) { exchange, _ -> answer(exchange, 200, padded) }
-            assertEquals(200, refused(transient = false) { client.endpoints(timeout) }.status)
+            assertEquals("The provider's answer to the discovery request is too large.", refused(transient = false) { client.endpoints(timeout) }.message)
             provider.on(DISCOVERY) { exchange, _ -> answer(exchange, 200, provider.discovery) }
             val tokens = mapOf("access_token" to "fake-access-token-1", "token_type" to "Bearer", "refresh_token" to "fake-refresh-token-1")
             val bad = listOf<Pair<String, Any>>(

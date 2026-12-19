@@ -1,9 +1,6 @@
 package archive.api.auth
 
 import tools.jackson.core.JacksonException
-import tools.jackson.core.StreamReadFeature
-import tools.jackson.databind.DeserializationFeature
-import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
@@ -37,18 +34,18 @@ class SealedCookie(secret: ByteArray, purpose: String, val name: String) {
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
         cipher.updateAAD(associated)
-        val sealed = encoder.encodeToString(byteArrayOf(VERSION) + nonce + cipher.doFinal(json.writeValueAsBytes(payload)))
+        val sealed = encoder.encodeToString(byteArrayOf(VERSION) + nonce + cipher.doFinal(strictJson.writeValueAsBytes(payload)))
         check(sealed.length <= MAX_VALUE_LENGTH) { "The sealed cookie is too long." }
         return sealed
     }
 
     /** The payload, or null for a value this api didn't seal under this name and purpose, or that was changed. */
     fun open(value: String?): ObjectNode? {
-        if (value == null || value.length > MAX_VALUE_LENGTH || !BASE64URL.matches(value)) {
+        if (value == null || value.length > MAX_VALUE_LENGTH) {
             return null
         }
-        val bytes = runCatching { decoder.decode(value) }.getOrNull() ?: return null
-        if (encoder.encodeToString(bytes) != value || bytes.size < 1 + NONCE_BYTES + TAG_BITS / 8 || bytes[0] != VERSION) {
+        val bytes = canonicalBase64url(value) ?: return null
+        if (bytes.size < 1 + NONCE_BYTES + TAG_BITS / 8 || bytes[0] != VERSION) {
             return null
         }
         val plain = try {
@@ -60,7 +57,7 @@ class SealedCookie(secret: ByteArray, purpose: String, val name: String) {
             return null
         }
         return try {
-            json.readTree(plain) as? ObjectNode
+            strictJson.readTree(plain) as? ObjectNode
         } catch (_: JacksonException) {
             null
         }
@@ -75,13 +72,7 @@ class SealedCookie(secret: ByteArray, purpose: String, val name: String) {
         private const val CIPHER = "AES/GCM/NoPadding"
         private const val NONCE_BYTES = 12
         private const val TAG_BITS = 128
-        private val BASE64URL = Regex("^[A-Za-z0-9_-]+$")
         private val encoder = Base64.getUrlEncoder().withoutPadding()
-        private val decoder = Base64.getUrlDecoder()
         private val random = SecureRandom()
-        private val json: JsonMapper = JsonMapper.builder()
-            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-            .build()
     }
 }

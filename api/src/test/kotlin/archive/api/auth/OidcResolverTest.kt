@@ -9,6 +9,7 @@ import archive.api.auth.OidcFixtures.SUB
 import archive.api.contract.Account
 import archive.api.contract.Role
 import archive.grant.TestClock
+import com.sun.net.httpserver.HttpExchange
 import jakarta.servlet.http.Cookie
 import org.springframework.mock.web.MockHttpServletRequest
 import java.net.InetAddress
@@ -34,7 +35,7 @@ class OidcResolverTest {
 
     private class Setup(val provider: FakeProvider, val client: OidcClient, val resolver: OidcResolver)
 
-    private fun <T> withResolver(budget: Duration = OidcResolver.BUDGET, callTimeout: Duration = OidcResolver.CALL_TIMEOUT, issuer: String? = null, use: (Setup) -> T): T =
+    private fun <T> withResolver(budget: Duration = OidcResolver.BUDGET, callTimeout: Duration = OidcClient.CALL_TIMEOUT, issuer: String? = null, use: (Setup) -> T): T =
         FakeProvider().use { provider ->
             val settings = OidcFixtures.settings(issuer ?: provider.issuer)
             val client = OidcClient(settings, ProviderClient(settings, clock))
@@ -112,17 +113,15 @@ class OidcResolverTest {
     }
 
     @Test
-    fun `a clear no ends the session at once and clears its cookie - invalid_grant, userinfo refused, another sub, a member, claims that don't fit`() {
+    fun `a clear no ends the session at once, clears its cookie and logs nothing - invalid_grant, userinfo refused, another sub, a member, claims that don't fit`() {
         val cases: List<Pair<String, (FakeProvider) -> Unit>> = listOf(
             "invalid_grant" to { p -> p.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant")) } },
-            "invalid_client" to { p -> p.on(TOKEN) { exchange, _ -> answer(exchange, 401, mapOf("error" to "invalid_client")) } },
             "userinfo 401" to { p -> p.on(USERINFO) { exchange, _ -> answer(exchange, 401, null) } },
             "another sub" to { p -> p.userinfo += ("sub" to "user_456") },
             "a member" to { p -> p.userinfo += ("role" to "member") },
             "an unknown role" to { p -> p.userinfo += ("role" to "admin") },
             "an email that isn't verified" to { p -> p.userinfo += ("email_verified" to false) },
             "no email" to { p -> p.userinfo -= "email" },
-            "a userinfo answer that isn't JSON" to { p -> p.on(USERINFO) { exchange, _ -> answer(exchange, 200, "<html>", "text/html") } },
         )
         for ((what, change) in cases) {
             withResolver { setup ->
@@ -131,6 +130,38 @@ class OidcResolverTest {
                 setup.assertEnded(setup.resolve(setup.cookie()))
                 assertEquals(1, setup.provider.count(TOKEN), what)
                 assertTrue(setup.provider.count(USERINFO) <= 1, what)
+                assertEquals(emptyList(), logs.toList(), what)
+            }
+        }
+    }
+
+    @Test
+    fun `a no that isn't about the session, but the setup's or the provider's, ends it at once too, and is logged`() {
+        val cases: List<Triple<String, String, (FakeProvider) -> Unit>> = listOf(
+            Triple("a client secret the provider refuses", " answered 401 (invalid_client) to the token request") { p ->
+                p.on(TOKEN) { exchange, _ -> answer(exchange, 401, mapOf("error" to "invalid_client")) }
+            },
+            Triple("a request the provider refuses", " answered 400 (invalid_request) to the token request") { p ->
+                p.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_request")) }
+            },
+            Triple("a token endpoint that isn't there", " answered 404 to the token request") { p ->
+                p.on(TOKEN) { exchange, _ -> answer(exchange, 404, mapOf("error" to mapOf("code" to "not_found"))) }
+            },
+            Triple("userinfo forbidden", " answered 403 (insufficient_scope) to the userinfo request") { p ->
+                p.on(USERINFO) { exchange, _ -> answer(exchange, 403, mapOf("error" to "insufficient_scope")) }
+            },
+            Triple("a userinfo answer that isn't JSON", "'s answer to the userinfo request was not understood") { p ->
+                p.on(USERINFO) { exchange, _ -> answer(exchange, 200, "<html>", "text/html") }
+            },
+        )
+        for ((what, answered, change) in cases) {
+            logs.clear()
+            withResolver { setup ->
+                change(setup.provider)
+                clock.now = NOW.plus(Duration.ofMinutes(5))
+                setup.assertEnded(setup.resolve(setup.cookie()))
+                assertEquals(1, setup.provider.count(TOKEN), what)
+                assertEquals(listOf("A session ended because reading its role again failed: The provider$answered."), logs.toList(), what)
             }
         }
     }
@@ -174,6 +205,24 @@ class OidcResolverTest {
             val resolution = assertIs<Resolution.SignedIn>(setup.resolve(setup.cookie()))
             assertEquals("fake-refresh-token-9", setup.session(resolution).refreshToken)
             assertEquals(2, setup.provider.count(TOKEN))
+        }
+    }
+
+    @Test
+    fun `the one more try is the whole read's - a refresh that needed it leaves none for userinfo`() {
+        withResolver { setup ->
+            val tries = AtomicInteger()
+            setup.provider.on(TOKEN) { exchange, _ ->
+                if (tries.incrementAndGet() == 1) {
+                    answer(exchange, 503, null)
+                } else {
+                    answer(exchange, 200, mapOf("access_token" to "fake-access-token-9", "token_type" to "Bearer", "refresh_token" to "fake-refresh-token-9"))
+                }
+            }
+            setup.provider.on(USERINFO) { exchange, _ -> answer(exchange, 503, null) }
+            clock.now = NOW.plus(Duration.ofMinutes(5))
+            setup.assertEnded(setup.resolve(setup.cookie()))
+            assertEquals(listOf(2, 1), listOf(setup.provider.count(TOKEN), setup.provider.count(USERINFO)))
         }
     }
 
@@ -278,6 +327,56 @@ class OidcResolverTest {
             clock.now = clock.now.plusSeconds(1)
             assertIs<Resolution.SignedIn>(setup.resolve(stale))
             assertEquals(2, setup.provider.count(TOKEN))
+        }
+    }
+
+    @Test
+    fun `parallel requests share an ended read too - one refresh for all, each told to clear the cookie`() {
+        val cases: List<Triple<Int, Int, (HttpExchange) -> Unit>> = listOf(
+            Triple(400, 1) { exchange -> answer(exchange, 400, mapOf("error" to "invalid_grant")) },
+            Triple(503, 2) { exchange -> answer(exchange, 503, null) },
+        )
+        for ((status, tries, refuse) in cases) {
+            withResolver { setup ->
+                val arrived = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                setup.provider.on(TOKEN) { exchange, _ ->
+                    arrived.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    refuse(exchange)
+                }
+                clock.now = NOW.plus(Duration.ofMinutes(10))
+                val stale = setup.cookie()
+                val callers = Executors.newVirtualThreadPerTaskExecutor()
+                val answers = (1..8).map { callers.submit<Resolution> { setup.resolve(stale) } }
+                assertTrue(arrived.await(10, TimeUnit.SECONDS))
+                Thread.sleep(300)
+                release.countDown()
+                for (answer in answers) {
+                    setup.assertEnded(answer.get(10, TimeUnit.SECONDS))
+                }
+                callers.shutdown()
+                assertEquals(tries, setup.provider.count(TOKEN), "$status")
+                assertEquals(0, setup.provider.count(USERINFO), "$status")
+            }
+        }
+    }
+
+    @Test
+    fun `a read's outcome is let go once its 30 s are up, and at once when the clock moves back`() {
+        withResolver { setup ->
+            clock.now = NOW.plus(Duration.ofMinutes(10))
+            for (n in 1..5) {
+                assertIs<Resolution.SignedIn>(setup.resolve(setup.cookie(refreshToken = "fake-refresh-token-old-$n")))
+            }
+            assertEquals(5, setup.resolver.readsKept())
+            clock.now = clock.now.plus(OidcResolver.SHARED_FOR)
+            assertIs<Resolution.SignedIn>(setup.resolve(setup.cookie(refreshToken = "fake-refresh-token-old-6")))
+            assertEquals(1, setup.resolver.readsKept())
+            val tokens = setup.provider.count(TOKEN)
+            clock.now = clock.now.minusSeconds(1)
+            assertIs<Resolution.SignedIn>(setup.resolve(setup.cookie(refreshToken = "fake-refresh-token-old-6")))
+            assertEquals(tokens + 1, setup.provider.count(TOKEN))
         }
     }
 

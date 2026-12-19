@@ -133,6 +133,7 @@ class SignInHttpTest : OidcHttpTest() {
             "another iss" to { s -> callback(answered(s, issuer = "${provider.issuer}/"), s.cookie) },
             "no iss" to { s -> callback("code=fake-code-1&state=${encode(s.state)}", s.cookie) },
             "no code" to { s -> callback("state=${encode(s.state)}&iss=${encode(provider.issuer)}", s.cookie) },
+            "a code that isn't a token" to { s -> callback(answered(s, code = encode("fake code!"), issuer = provider.issuer), s.cookie) },
             "an error from the provider" to { s -> callback("error=access_denied&state=${encode(s.state)}&iss=${encode(provider.issuer)}", s.cookie) },
             "a state cookie past its 10 minutes" to { s ->
                 clock.now = clock.now.plus(Duration.ofMinutes(10))
@@ -179,11 +180,26 @@ class SignInHttpTest : OidcHttpTest() {
             val answer = call(started)
             assertFailed(answer)
             assertNull(value(answer, SESSION_COOKIE), what)
-            if (what in setOf("no state cookie", "another state", "another iss", "no iss", "no code", "an error from the provider", "a state cookie past its 10 minutes")) {
+            if (what in setOf("no state cookie", "another state", "another iss", "no iss", "no code", "a code that isn't a token", "an error from the provider", "a state cookie past its 10 minutes")) {
                 assertEquals(tokensBefore, provider.count(TOKEN), "$what: the code was swapped")
             }
         }
         assertEquals(400, callback("state=a&state=b", start().cookie, RequestCheck.INVALID).status)
+    }
+
+    @Test
+    fun `a refused code is the caller's and stays out of the log, a refused client is the setup's and is logged`(output: CapturedOutput) {
+        val start = output.all.length
+        provider.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant")) }
+        val used = start()
+        assertFailed(callback(answered(used, issuer = provider.issuer), used.cookie))
+        assertEquals(emptyList(), OddRequests.warnings(output.all.substring(start)))
+        provider.on(TOKEN) { exchange, _ -> answer(exchange, 401, mapOf("error" to "invalid_client")) }
+        val refused = start()
+        assertFailed(callback(answered(refused, issuer = provider.issuer), refused.cookie))
+        val warnings = OddRequests.warnings(output.all.substring(start))
+        assertEquals(1, warnings.size, warnings.toString())
+        assertTrue("Sign-in failed: The provider answered 401 (invalid_client) to the token request." in warnings.single(), warnings.toString())
     }
 
     @Test
