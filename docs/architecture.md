@@ -266,15 +266,16 @@ checks the shapes both specs have are the same.
 ### Changing dependencies
 
 New dependencies go in `gradle/libs.versions.toml`, with versions from Maven
-Central's metadata, and need fresh verification metadata. In an empty Gradle
-home (`GRADLE_USER_HOME=$(mktemp -d)`), since a warm cache can skip files
-(Gradle module metadata) a fresh machine fetches:
+Central's metadata, and need fresh verification metadata. Each step starts
+in its own empty Gradle home (`GRADLE_USER_HOME=$(mktemp -d)`), since a warm
+cache can skip files (Gradle module metadata) a fresh machine fetches:
 
 1. `./gradlew --no-daemon --write-verification-metadata pgp,sha256 --export-keys build`,
    then the same with `-Pnative :api:nativeCompile`: keys and signatures.
 2. `./gradlew --no-daemon -Pnative --write-verification-metadata sha256 help`,
    on GraalVM: a sha256 for every artifact, the native image's too (step 1
-   leaves them out where a key vouches).
+   leaves them out where a key vouches). In step 1's home it leaves out some
+   BOMs and parent poms.
 
 Check the new entries name the right group and key. verify's pins step fails
 on an artifact left without a sha256, but it runs after verify's build, in
