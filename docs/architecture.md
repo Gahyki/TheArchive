@@ -245,10 +245,9 @@ browser.
   job also fails when any resolved artifact has no sha256 there, the native
   image's included: the check runs with `-Pnative`, on GraalVM, and the job's
   Gradle cache comes back only for the same files as a run that passed it
-  from empty. verify runs the same check, complete only from an empty Gradle
-  home. The wrapper's distribution and jar are pinned by sha256. CI actions
-  and Docker images are pinned by commit or digest (Changing dependencies,
-  below).
+  from empty. The wrapper's distribution and jar are pinned by sha256. CI
+  actions and Docker images are pinned by commit or digest (Changing
+  dependencies, below).
 
 ## Layout
 
@@ -278,10 +277,11 @@ home (`GRADLE_USER_HOME=$(mktemp -d)`), since a warm cache can skip files
    leaves them out where a key vouches).
 
 Check the new entries name the right group and key. verify's pins step fails
-on any artifact left without a sha256, again only from an empty Gradle home.
-CI's Gradle jobs start with empty Gradle caches whenever the metadata changes
-(the native job, which runs the same check, whenever a build file does too),
-and the image's build from an empty Gradle home whenever `gradle/` or a build
+on an artifact left without a sha256, but it runs after verify's build, in
+the same Gradle home, so it can miss some BOMs and parent poms. CI's Gradle
+jobs start with empty Gradle caches whenever the metadata changes (the
+native job, which runs the same check, whenever a build file does too), and
+the image's build from an empty Gradle home whenever `gradle/` or a build
 file does (Running and checking).
 
 ## Contracts
@@ -1021,8 +1021,8 @@ ending the Archive session once its role is 5 minutes old;
   first, then main; when the metadata changes it starts empty, so a
   dependency change that changes the metadata resolves from nothing there.
   The native job's `caches` is its own and never falls back, for its pins
-  check: on a warm Gradle home the dry run doesn't list the BOMs and parent
-  poms already there (checked locally: with one BOM's pin dropped, it
+  check: on a warm Gradle home the dry run doesn't list some of the BOMs and
+  parent poms already there (checked locally: with one BOM's pin dropped, it
   passed on a warm home and failed from an empty one). Its copy comes back
   only for the same metadata and build files as the run that made it, which
   started empty and passed the check. The cache is trusted, as setup-java's

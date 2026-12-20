@@ -182,7 +182,7 @@ jobs:
           cache: npm
       # A signature alone passes an artifact with no sha256 pin. The dry run lists every artifact's sha256,
       # the native image's too with -Pnative, so a difference is one that isn't pinned. From an empty
-      # Gradle home only: a warm one hides the BOMs and parent poms it already holds.
+      # Gradle home only: a warm one hides some of the BOMs and parent poms it holds.
       - name: Every dependency is pinned by sha256
         run: |
           ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help
