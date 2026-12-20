@@ -152,6 +152,8 @@ What the repo sets, in `vercel.json`:
 Not verified on Vercel: services and the Container runtime (both Beta), the
 `git.deploymentEnabled` pattern, `check-web-build.sh` inside Vercel's build,
 the native build on Hobby's build machine (2 vCPU, 8 GB, 45 minutes),
+whether a build reuses the api image's layers from the one before (the
+Gradle setup layer among them; `docs/architecture.md`, Running and checking),
 checked TLS to Neon from the native image, and Flyway on Neon's pooled URL.
 UNVERIFIED for sign-in: the native image's HTTPS to app.gahyki.com, and how
 long a call takes when TheWeb's container or database has to start first,
