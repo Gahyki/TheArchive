@@ -241,11 +241,14 @@ browser.
   and multipart parsing are off in both apps, and Tomcat parses at most 64 KiB
   of form data. Neither app has a built-in user (`UserDetailsService`).
 - Gradle checks every dependency's PGP signature against pinned keys and its
-  sha256 (`gradle/verification-metadata.xml`): both must match. verify and CI
-  (its native job) also fail when any resolved artifact has no sha256 there,
-  the native image's included (the check runs with `-Pnative`, on GraalVM). The wrapper's
-  distribution and jar are pinned by sha256. CI actions and Docker images are
-  pinned by commit or digest (Changing dependencies, below).
+  sha256 (`gradle/verification-metadata.xml`): both must match. CI's native
+  job also fails when any resolved artifact has no sha256 there, the native
+  image's included: the check runs with `-Pnative`, on GraalVM, and the job's
+  Gradle cache comes back only for the same files as a run that passed it
+  from empty. verify runs the same check, complete only from an empty Gradle
+  home. The wrapper's distribution and jar are pinned by sha256. CI actions
+  and Docker images are pinned by commit or digest (Changing dependencies,
+  below).
 
 ## Layout
 
