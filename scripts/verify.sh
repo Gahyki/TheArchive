@@ -3,7 +3,7 @@
 # Checks one worktree: the leak guard and its tests, the dev script's helpers, the Gradle
 # build (compile, every Kotlin test, dependency verification) against a throwaway Postgres
 # on 127.0.0.1:<pgport> (0 = a random port), that every dependency (the native image's too,
-# on GraalVM) is pinned by sha256,
+# on GraalVM) is pinned by sha256 (after the build, so it can miss some BOMs and parent poms),
 # and the web's contract check, typecheck, Biome lint, build (with no local path in it) and
 # unit tests. Prints one name=rc line per step and verify=<rc>.
 # Logs go to a new temp dir, printed at the start. The Postgres password is random and
@@ -79,8 +79,10 @@ grep -E '^\S+ > .+ FAILED$' "$LOGS/gradle.log" | head -20
 cleanup
 trap - EXIT
 
-# Signatures alone pass an artifact with no sha256; Gradle's dry run lists every artifact's
-# sha256, so any difference is one that isn't pinned (docs/architecture.md, Dependencies).
+# Signatures alone pass an artifact with no sha256; Gradle's dry run lists artifacts' sha256s, so
+# any difference is one that isn't pinned. In the Gradle home the build above filled, it leaves
+# out some BOMs and parent poms; CI's native job runs it from an empty one whenever the metadata
+# or a build file changes (docs/architecture.md, Changing dependencies).
 # -Pnative takes in the native image's artifacts too, and needs GraalVM (mise's, or the java
 # on PATH where there is no mise).
 graalvm() { if command -v mise > /dev/null; then mise exec "$GRAALVM" -- "$@"; else "$@"; fi; }

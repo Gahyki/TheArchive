@@ -241,11 +241,13 @@ browser.
   and multipart parsing are off in both apps, and Tomcat parses at most 64 KiB
   of form data. Neither app has a built-in user (`UserDetailsService`).
 - Gradle checks every dependency's PGP signature against pinned keys and its
-  sha256 (`gradle/verification-metadata.xml`): both must match. verify and CI
-  (its native job) also fail when any resolved artifact has no sha256 there,
-  the native image's included (the check runs with `-Pnative`, on GraalVM). The wrapper's
-  distribution and jar are pinned by sha256. CI actions and Docker images are
-  pinned by commit or digest (Changing dependencies, below).
+  sha256 (`gradle/verification-metadata.xml`): both must match. CI's native
+  job also fails when any resolved artifact has no sha256 there, the native
+  image's included: the check runs with `-Pnative`, on GraalVM, and the job's
+  Gradle cache comes back only for the same files as a run that passed it
+  from empty. The wrapper's distribution and jar are pinned by sha256. CI
+  actions and Docker images are pinned by commit or digest (Changing
+  dependencies, below).
 
 ## Layout
 
@@ -264,18 +266,24 @@ checks the shapes both specs have are the same.
 ### Changing dependencies
 
 New dependencies go in `gradle/libs.versions.toml`, with versions from Maven
-Central's metadata, and need fresh verification metadata. In an empty Gradle
-home (`GRADLE_USER_HOME=$(mktemp -d)`), since a warm cache can skip files
-(Gradle module metadata) a fresh machine fetches:
+Central's metadata, and need fresh verification metadata. Each step starts
+in its own empty Gradle home (`GRADLE_USER_HOME=$(mktemp -d)`), since a warm
+cache can skip files (Gradle module metadata) a fresh machine fetches:
 
 1. `./gradlew --no-daemon --write-verification-metadata pgp,sha256 --export-keys build`,
    then the same with `-Pnative :api:nativeCompile`: keys and signatures.
 2. `./gradlew --no-daemon -Pnative --write-verification-metadata sha256 help`,
    on GraalVM: a sha256 for every artifact, the native image's too (step 1
-   leaves them out where a key vouches).
+   leaves them out where a key vouches). In step 1's home it leaves out some
+   BOMs and parent poms.
 
 Check the new entries name the right group and key. verify's pins step fails
-on any artifact left without a sha256.
+on an artifact left without a sha256, but it runs after verify's build, in
+the same Gradle home, so it can miss some BOMs and parent poms. CI's Gradle
+jobs start with empty Gradle caches whenever the metadata changes (the
+native job, which runs the same check, whenever a build file does too), and
+the image's build from an empty Gradle home whenever `gradle/` or a build
+file does (Running and checking).
 
 ## Contracts
 
@@ -963,7 +971,27 @@ ending the Archive session once its role is 5 minutes old;
   purpose (Vercel's Production settings: `HOST=0.0.0.0`, and `PORT=8080`, the
   image's `ARCHIVE_API_PORT`). native-image runs with `-J-Xmx5g`, for
   Vercel's 8 GB build machine, and `-march=compatibility`, so the binary runs
-  on any x86-64. `scripts/api-image.sh <name> <port>` builds the image and
+  on any x86-64. Before the sources, the image's build copies only Gradle's
+  own files and every subproject's build file and runs `./gradlew help`, so
+  the Gradle distribution and the plugins stay in a cached layer until one
+  of those files or the builder image changes (checked locally, with
+  BuildKit: after a change under `api/src` that step was `CACHED`). A build
+  with no layer cache, as in CI's native job, pays one more Gradle start for
+  it (about 6 s locally). The same step removes the `.gradle` it made, the
+  only thing help makes in the project: it holds the hashes help checked,
+  which Gradle reuses for a file whose size and mtime stay, so without it
+  `nativeCompile` hashes and verifies again every file it reads (checked: a
+  cached plugin `.jar`, `.module` or `.pom` changed in place with its size
+  and mtime kept fails `Dependency verification failed`; with `.gradle` kept,
+  all three passed verification). Some BOMs and parent poms help already
+  parsed it doesn't read again, since Gradle keeps their parsed metadata.
+  Those are trusted with the layer cache, as the `nativeCompile` layer
+  already was; so is the wrapper distribution in it, checked against
+  `distributionSha256Sum` only when help downloads it (checked: once
+  installed, a wrong one still runs). `NativeImageBuildTest` pins the order
+  and the removal. Whether Vercel keeps the layers from one build to the
+  next is not verified ([pc-setup.md](pc-setup.md), section 4).
+  `scripts/api-image.sh <name> <port>` builds the image and
   checks it answers health and refuses sign-in, published on 127.0.0.1 only;
   the api shares its Postgres container's network, so it reaches Postgres on
   loopback, without TLS. `DbHints` lets pgjdbc make the TLS socket factory
@@ -983,6 +1011,27 @@ ending the Archive session once its role is 5 minutes old;
 - Gradle: `./gradlew --no-daemon build` on Java 25 (locally through
   `mise exec java@temurin-25.0.5+8.0.LTS --`). Node 26 for the web
   (`mise exec node@26 -- npm ...`).
+- CI's Gradle jobs (kotlin, e2e and native) keep Gradle's home in the
+  runner's temp dir, so the cache steps name it by a path the leak guard
+  allows. They cache its wrapper distribution in one entry, shared by the
+  three and keyed on the wrapper's properties, and its `caches` in another,
+  keyed on `gradle/verification-metadata.xml` and the build files. kotlin
+  saves the Temurin jobs' `caches` and e2e only restores it, since kotlin's
+  build reads all e2e's does. When a build file changes, that copy falls
+  back to the newest one made with the same metadata, from the branch
+  first, then main; when the metadata changes it starts empty, so a
+  dependency change that changes the metadata resolves from nothing there.
+  The native job's `caches` is its own and never falls back, for its pins
+  check: on a warm Gradle home the dry run doesn't list some of the BOMs and
+  parent poms already there (checked locally: with one BOM's pin dropped, it
+  passed on a warm home and failed from an empty one). Its copy comes back
+  only for the same metadata and build files as the run that made it, which
+  started empty and passed the check. The cache is trusted, as setup-java's
+  and setup-graalvm's were. Dependency verification checks what a build
+  reads from a restored copy too: a checkout has no `.gradle`, the case the
+  image's check above covers. The wrapper distribution is checked only when
+  it is downloaded. `web/tests/ciWorkflow.test.ts` pins the three jobs'
+  Gradle home, cache paths and keys.
 
 ## Dependencies
 

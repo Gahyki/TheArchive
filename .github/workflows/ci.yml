@@ -54,7 +54,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.5"
-          cache: gradle
+      # The cache steps name Gradle's home by its path, and a path from ~ fails the leak guard.
+      - name: Gradle's home in the runner's temp dir
+        run: echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle/wrapper
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
+      # On a build-file change, the newest copy with the same verification metadata; none on a metadata change.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('gradle/verification-metadata.xml') }}-${{ hashFiles('*.gradle.kts', '*/build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('gradle/verification-metadata.xml') }}-
       # A static ffmpeg 9.1 (8.1 or later reads tiled HEIC photos whole), pinned by digest, so the
       # real transcode tests (FfmpegTest) run here; in CI they fail rather than skip without it.
       - name: ffmpeg for the transcode tests
@@ -110,7 +122,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.5"
-          cache: gradle
+      # The cache steps name Gradle's home by its path, and a path from ~ fails the leak guard.
+      - name: Gradle's home in the runner's temp dir
+        run: echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle/wrapper
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
+      # kotlin's copy, restored the same way and never saved here: kotlin's build reads all this job's does.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('gradle/verification-metadata.xml') }}-${{ hashFiles('*.gradle.kts', '*/build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('gradle/verification-metadata.xml') }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
@@ -139,13 +163,26 @@ jobs:
         with:
           distribution: graalvm-community
           java-version: "25.0.2"
-          cache: gradle
+      # The cache steps name Gradle's home by its path, and a path from ~ fails the leak guard.
+      - name: Gradle's home in the runner's temp dir
+        run: echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle/wrapper
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
+      # Its own key and no fallback: a copy comes back only for the same files as the run that made
+      # it, which started empty and passed the pins check below.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle/caches
+          key: gradle-graalvm-${{ runner.os }}-${{ hashFiles('gradle/verification-metadata.xml') }}-${{ hashFiles('*.gradle.kts', '*/build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
-      # A signature alone passes an artifact with no sha256 pin. The dry run lists every
-      # artifact's sha256, the native image's too with -Pnative, so a difference is one that isn't pinned.
+      # A signature alone passes an artifact with no sha256 pin. The dry run lists every artifact's sha256,
+      # the native image's too with -Pnative, so a difference is one that isn't pinned. From an empty
+      # Gradle home only: a warm one hides some of the BOMs and parent poms it holds.
       - name: Every dependency is pinned by sha256
         run: |
           ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help
