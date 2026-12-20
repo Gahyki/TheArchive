@@ -9,8 +9,8 @@ import org.springframework.web.filter.OncePerRequestFilter
 
 /**
  * Reads every header name and value first, so one the firewall refuses is a 400 before any route runs. Not logged:
- * it is the caller's own text. Cookie is left out: the api reads none, and a browser's cookie in UTF-8 reads as C1
- * controls.
+ * it is the caller's own text. Cookie is left out: the api reads only its own cookies, as Tomcat parses them
+ * (getCookies, which the firewall doesn't check), and a browser's cookie in UTF-8 reads as C1 controls.
  */
 class HeaderCheck(private val errors: ErrorWriter) : OncePerRequestFilter() {
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {

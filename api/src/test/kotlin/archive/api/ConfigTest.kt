@@ -1,16 +1,25 @@
 package archive.api
 
+import archive.api.auth.AccountResolvers
+import archive.api.auth.OidcResolver
+import archive.api.auth.OidcSettings
+import archive.api.auth.RefuseEveryone
 import archive.api.config.ApiConfig
 import archive.api.config.DatabaseUrl
 import archive.api.config.EnvValues
 import archive.api.contract.UploadLimits
 import archive.api.testing.TestJson
 import tools.jackson.databind.JsonNode
+import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ConfigTest {
@@ -179,5 +188,154 @@ class ConfigTest {
         for (case in cases.path("origins")) {
             check(case, { node -> node.toList().map { it.asString() } }) { EnvValues.origins(value(case), "X_ORIGINS", case.path("fallback").toList().map { it.asString() }) }
         }
+    }
+
+    private val webOrigins = listOf("https://archive.gahyki.com")
+    private val sessionBytes = ByteArray(32) { (it * 7 + 1).toByte() }
+    private val clientSecret = "fake-client-secret-" + "a".repeat(29)
+    private val oidcEnv = mapOf(
+        "ARCHIVE_OIDC_ISSUER" to "https://app.gahyki.com/api/oauth2",
+        "ARCHIVE_OIDC_CLIENT_ID" to "archive",
+        "ARCHIVE_OIDC_CLIENT_SECRET" to clientSecret,
+        "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com/api/auth/callback",
+        "ARCHIVE_SESSION_SECRET" to Base64.getEncoder().encodeToString(sessionBytes),
+    )
+
+    private fun oidc(env: Map<String, String>, origins: List<String> = webOrigins) = OidcSettings.read(env::get, origins)
+
+    private fun assertStops(env: Map<String, String>, named: List<String>, hidden: String?, origins: List<String> = webOrigins) {
+        val error = assertFailsWith<IllegalArgumentException>(env.toString()) { oidc(env, origins) }
+        for (name in named) {
+            assertTrue(name in error.message.orEmpty(), error.message)
+        }
+        if (hidden != null) {
+            assertFalse(hidden in error.message.orEmpty(), error.message)
+        }
+        assertNull(error.cause)
+    }
+
+    @Test
+    fun `OIDC is off with the issuer unset or blank, and on with all five settings`() {
+        assertNull(oidc(emptyMap()))
+        assertNull(oidc(oidcEnv.mapValues { "" }))
+        assertNull(oidc(oidcEnv.mapValues { "  " }))
+        val settings = assertNotNull(oidc(oidcEnv))
+        assertEquals("https://app.gahyki.com/api/oauth2", settings.issuer)
+        assertEquals("archive", settings.clientId)
+        assertEquals(clientSecret, settings.clientSecret)
+        assertEquals("https://archive.gahyki.com/api/auth/callback", settings.redirectUrl)
+        assertContentEquals(sessionBytes, settings.sessionSecret)
+        assertTrue(settings.secureCookies)
+        assertEquals("__Host-archive-signin", settings.stateCookie)
+        assertEquals("__Host-archive-session", settings.sessionCookie)
+        assertFalse(clientSecret in settings.toString() || oidcEnv.getValue("ARCHIVE_SESSION_SECRET") in settings.toString(), settings.toString())
+    }
+
+    @Test
+    fun `over http on loopback or a localhost name the cookies lose Secure and the __Host- prefix`() {
+        for (issuer in listOf("http://127.0.0.1:4720/api/oauth2", "http://app.localhost:4721/api/oauth2", "http://[::1]:4722/x", "http://localhost/")) {
+            val settings = assertNotNull(
+                oidc(
+                    oidcEnv + mapOf("ARCHIVE_OIDC_ISSUER" to issuer, "ARCHIVE_OIDC_REDIRECT_URL" to "http://127.0.0.1:4723/api/auth/callback"),
+                    listOf("http://127.0.0.1:4723"),
+                ),
+                issuer,
+            )
+            assertEquals(issuer, settings.issuer)
+            assertFalse(settings.secureCookies)
+            assertEquals("archive-signin", settings.stateCookie)
+            assertEquals("archive-session", settings.sessionCookie)
+        }
+    }
+
+    @Test
+    fun `the session secret may be base64 or base64url, padded or not`() {
+        val bytes = ByteArray(32) { 0xfb.toByte() }
+        val standard = Base64.getEncoder().encodeToString(bytes)
+        val url = Base64.getUrlEncoder().encodeToString(bytes)
+        assertTrue('+' in standard && '-' in url && standard.endsWith("="))
+        for (value in listOf(standard, standard.trimEnd('='), url, url.trimEnd('='))) {
+            assertContentEquals(bytes, oidc(oidcEnv + ("ARCHIVE_SESSION_SECRET" to value))?.sessionSecret, value)
+        }
+    }
+
+    @Test
+    fun `a session secret that spells the client secret's bytes another way stops the api too`() {
+        val short = "fake-client-secret-" + "a".repeat(24)
+        assertEquals(43, short.length)
+        val named = listOf("ARCHIVE_SESSION_SECRET", "ARCHIVE_OIDC_CLIENT_SECRET")
+        assertStops(oidcEnv + mapOf("ARCHIVE_OIDC_CLIENT_SECRET" to short, "ARCHIVE_SESSION_SECRET" to "$short="), named, short)
+        assertStops(oidcEnv + ("ARCHIVE_SESSION_SECRET" to clientSecret.replace('-', '+')), named, clientSecret)
+    }
+
+    @Test
+    fun `a missing or bad OIDC setting stops the api, and the message names the variable, never its value`() {
+        val bad = listOf(
+            "ARCHIVE_OIDC_ISSUER" to "http://app.gahyki.com/api/oauth2",
+            "ARCHIVE_OIDC_ISSUER" to "ftp://app.gahyki.com/api/oauth2",
+            "ARCHIVE_OIDC_ISSUER" to "https://someone@app.example/api/oauth2",
+            "ARCHIVE_OIDC_ISSUER" to "https://app.gahyki.com/api/oauth2?tenant=x",
+            "ARCHIVE_OIDC_ISSUER" to "https://app.gahyki.com/api/oauth2#x",
+            "ARCHIVE_OIDC_ISSUER" to "app.example/api/oauth2",
+            "ARCHIVE_OIDC_ISSUER" to "https://app.gähyki.com/api/oauth2",
+            "ARCHIVE_OIDC_ISSUER" to "http://127.0.0.1.example.com/api/oauth2",
+            "ARCHIVE_OIDC_CLIENT_ID" to "Archive",
+            "ARCHIVE_OIDC_CLIENT_ID" to "1archive",
+            "ARCHIVE_OIDC_CLIENT_ID" to "arch_ive",
+            "ARCHIVE_OIDC_CLIENT_ID" to "a".repeat(33),
+            "ARCHIVE_OIDC_CLIENT_SECRET" to "b".repeat(42),
+            "ARCHIVE_OIDC_CLIENT_SECRET" to "b".repeat(42) + "+",
+            "ARCHIVE_OIDC_CLIENT_SECRET" to "b".repeat(43) + "=",
+            "ARCHIVE_OIDC_CLIENT_SECRET" to "b".repeat(21) + ":" + "b".repeat(22),
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com/api/auth/callback/",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com/api/auth/Callback",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com/callback",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com/api/auth/callback?x=1",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com/api/auth/callback#x",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://someone@archive.example/api/auth/callback",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "http://archive.gahyki.com/api/auth/callback",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://other.gahyki.com/api/auth/callback",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "https://archive.gahyki.com:443/api/auth/callback",
+            "ARCHIVE_OIDC_REDIRECT_URL" to "archive.gahyki.com/api/auth/callback",
+            "ARCHIVE_SESSION_SECRET" to Base64.getEncoder().encodeToString(ByteArray(31) { 1 }),
+            "ARCHIVE_SESSION_SECRET" to "not base64 at all, not even close to it at all",
+            "ARCHIVE_SESSION_SECRET" to "+-" + "c".repeat(44),
+            "ARCHIVE_SESSION_SECRET" to clientSecret,
+        )
+        for ((name, value) in bad) {
+            assertStops(oidcEnv + (name to value), listOf(name), value)
+        }
+        for (name in OidcSettings.WITH_ISSUER) {
+            assertStops(oidcEnv - name, listOf(name, "ARCHIVE_OIDC_ISSUER"), null)
+            assertStops(oidcEnv + (name to " "), listOf(name, "ARCHIVE_OIDC_ISSUER"), null)
+        }
+        assertStops(oidcEnv, listOf("ARCHIVE_OIDC_REDIRECT_URL", "ARCHIVE_WEB_ORIGINS"), oidcEnv.getValue("ARCHIVE_OIDC_REDIRECT_URL"), emptyList())
+        assertStops(oidcEnv + ("ARCHIVE_SESSION_SECRET" to clientSecret), listOf("ARCHIVE_SESSION_SECRET", "ARCHIVE_OIDC_CLIENT_SECRET"), clientSecret)
+    }
+
+    @Test
+    fun `any of the other four OIDC settings without the issuer stops the api`() {
+        for (name in OidcSettings.WITH_ISSUER) {
+            assertStops(mapOf(name to oidcEnv.getValue(name)), listOf(name, "ARCHIVE_OIDC_ISSUER"), oidcEnv.getValue(name))
+        }
+        assertStops(oidcEnv - "ARCHIVE_OIDC_ISSUER", OidcSettings.WITH_ISSUER + "ARCHIVE_OIDC_ISSUER", null)
+    }
+
+    @Test
+    fun `OIDC with local sign-in stops the api wherever it listens, and bad OIDC settings stop it off loopback too, and good ones give the OIDC client`() {
+        for (bindHost in listOf("127.0.0.1", "0.0.0.0")) {
+            val both = oidcEnv + ("ARCHIVE_DEV_ACCOUNT" to "owner@example.com:owner")
+            val error = assertFailsWith<IllegalArgumentException>(bindHost) { AccountResolvers.pick(both::get, bindHost, false, webOrigins) {} }
+            assertTrue("ARCHIVE_DEV_ACCOUNT" in error.message.orEmpty() && "ARCHIVE_OIDC_ISSUER" in error.message.orEmpty(), error.message)
+            assertFalse("owner@example.com" in error.message.orEmpty(), error.message)
+            val badId = oidcEnv + ("ARCHIVE_OIDC_CLIENT_ID" to "Bad")
+            assertFailsWith<IllegalArgumentException>(bindHost) { AccountResolvers.pick(badId::get, bindHost, false, webOrigins) {} }
+        }
+        val logs = mutableListOf<String>()
+        val signIn = AccountResolvers.pick(oidcEnv::get, "0.0.0.0", true, webOrigins) { logs += it }
+        assertIs<OidcResolver>(signIn.resolver)
+        assertEquals("https://app.gahyki.com/api/oauth2", assertNotNull(signIn.oidc).settings.issuer)
+        assertEquals(emptyList(), logs)
+        assertSame(RefuseEveryone, AccountResolvers.pick(emptyMap<String, String>()::get, "127.0.0.1", false, webOrigins) {}.resolver)
     }
 }

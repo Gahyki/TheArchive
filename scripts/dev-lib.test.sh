@@ -40,6 +40,8 @@ HOST=127.0.0.1
 ARCHIVE_GRANT_PRIVATE_KEY=$pem
 DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/archive"
 ARCHIVE_DEV_ACCOUNT='owner@example.com:owner'
+ARCHIVE_OIDC_CLIENT_SECRET=<client secret>
+ARCHIVE_SESSION_SECRET=<session secret>
 ARCHIVE_STORE_URL=http://127.0.0.1:4302
 ARCHIVE_STORE_DATA_DIR=\$(touch $marker)
 not a pair secret-value
@@ -49,13 +51,13 @@ EOF
 warnings=$(read_env_file "$work/env" 2>&1 > /dev/null)
 read_env_file "$work/env" 2> /dev/null
 expect "every pair is read, quotes dropped, nothing expanded" "$(joined "${ENV_FILE[@]}")" \
-  "HOST=127.0.0.1|ARCHIVE_GRANT_PRIVATE_KEY=$pem|DATABASE_URL=postgres://<user>:<password>@127.0.0.1:5432/archive|ARCHIVE_DEV_ACCOUNT=owner@example.com:owner|ARCHIVE_STORE_URL=http://127.0.0.1:4302|ARCHIVE_STORE_DATA_DIR=\$(touch $marker)|ARCHIVE_WEB_PORT=4300"
+  "HOST=127.0.0.1|ARCHIVE_GRANT_PRIVATE_KEY=$pem|DATABASE_URL=postgres://<user>:<password>@127.0.0.1:5432/archive|ARCHIVE_DEV_ACCOUNT=owner@example.com:owner|ARCHIVE_OIDC_CLIENT_SECRET=<client secret>|ARCHIVE_SESSION_SECRET=<session secret>|ARCHIVE_STORE_URL=http://127.0.0.1:4302|ARCHIVE_STORE_DATA_DIR=\$(touch $marker)|ARCHIVE_WEB_PORT=4300"
 expect "nothing in the file runs" "$([ -e "$marker" ] && echo ran || echo none)" "none"
-expect "a line that isn't a pair is named by number, never by its text" "$warnings" "$work/env: line 9 is not KEY=VALUE; skipped"
+expect "a line that isn't a pair is named by number, never by its text" "$warnings" "$work/env: line 11 is not KEY=VALUE; skipped"
 
 unset HOST ARCHIVE_WEB_PORT
 split_env
-expect "the api gets everything" "${#API_ENV[@]}" "7"
+expect "the api gets everything" "${#API_ENV[@]}" "9"
 expect "the store never gets the api's secrets" "$(joined "${STORE_ENV[@]}")" \
   "HOST=127.0.0.1|ARCHIVE_STORE_URL=http://127.0.0.1:4302|ARCHIVE_STORE_DATA_DIR=\$(touch $marker)|ARCHIVE_WEB_PORT=4300"
 expect "the web gets only the address, ports and the store's URL" "$(joined "${WEB_ENV[@]}")" \

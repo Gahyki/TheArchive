@@ -105,6 +105,7 @@ export function createArchiveApi(options: ApiClientOptions = {}) {
   const r = apiRoutes;
   return {
     me: (signal?: AbortSignal) => call(r.me, { signal }),
+    signOut: () => call(r.signOut),
     status: (signal?: AbortSignal) => call(r.status, { signal }),
     listFolders: (signal?: AbortSignal) => call(r.listFolders, { signal }),
     createFolder: (body: CreateFolderRequest) => call(r.createFolder, { body }),

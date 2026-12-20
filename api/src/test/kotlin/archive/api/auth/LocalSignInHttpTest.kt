@@ -34,7 +34,17 @@ import kotlin.test.assertTrue
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = ["HOST=127.0.0.1", "ARCHIVE_WEB_ORIGINS=${TestAccounts.WEB_ORIGIN}"],
 )
-@TestPropertySource(properties = ["ARCHIVE_DEV_ACCOUNT=", "ARCHIVE_OIDC_ISSUER=", "ARCHIVE_GRANT_PRIVATE_KEY="])
+@TestPropertySource(
+    properties = [
+        "ARCHIVE_DEV_ACCOUNT=",
+        "ARCHIVE_OIDC_ISSUER=",
+        "ARCHIVE_OIDC_CLIENT_ID=",
+        "ARCHIVE_OIDC_CLIENT_SECRET=",
+        "ARCHIVE_OIDC_REDIRECT_URL=",
+        "ARCHIVE_SESSION_SECRET=",
+        "ARCHIVE_GRANT_PRIVATE_KEY=",
+    ],
+)
 @ExtendWith(RequiresDatabase::class)
 abstract class LocalSignInHttpTest {
     @LocalServerPort
@@ -174,6 +184,19 @@ class OwnerSignInHttpTest : LocalSignInHttpTest() {
     fun `reads need no Origin`() {
         assertEquals(200, raw("GET", "/api/me", *local()).status)
         assertNull(raw("GET", "/api/me", *local("Origin" to "https://evil.example")).header("Access-Control-Allow-Origin"))
+    }
+
+    @Test
+    fun `with local sign-in the sign-in routes say sign-in isn't set up, and sign-out clears the cookies`() {
+        for (path in listOf(SignInRoutes.START, "${SignInRoutes.CALLBACK}?code=x&state=y&iss=z")) {
+            val answer = http.get(path)
+            assertEquals(303, answer.status, path)
+            assertEquals(SignInController.UNAVAILABLE, answer.header("Location"))
+        }
+        val signOut = http.post(SignInRoutes.SIGN_OUT, headers = mapOf("Origin" to TestAccounts.WEB_ORIGIN))
+        assertEquals(204, signOut.status)
+        assertEquals(Cookies.clearAll(), signOut.headerValues("Set-Cookie"))
+        assertEquals(200, http.get("/api/me").status)
     }
 }
 

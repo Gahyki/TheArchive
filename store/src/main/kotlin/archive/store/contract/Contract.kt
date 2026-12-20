@@ -22,6 +22,7 @@ enum class ErrorCode(@get:JsonValue val wire: String) {
     GRANT_REFUSED("grant_refused"),
     STORE_UNAVAILABLE("store_unavailable"),
     DATABASE_UNAVAILABLE("database_unavailable"),
+    SIGN_IN_UNAVAILABLE("sign_in_unavailable"),
     NOT_IMPLEMENTED("not_implemented"),
     INTERNAL("internal"),
 }

@@ -3,11 +3,18 @@ info:
   title: Archive api
   version: 0.1.0
   description: |
-    The api the web app calls. JSON only: file bytes never pass through it.
+    The api the web app calls. JSON only, but for the sign-in routes'
+    redirects and sign-out's 204, which have no body: file bytes never pass
+    through it.
 
-    x-auth on each operation: "none" (anyone) or "account" (a signed-in owner
+    x-auth on each operation: "none" (anyone), "account" (a signed-in owner
     or premium account: 401 unauthenticated without sign-in, 403 forbidden for
-    members). Every POST, PUT, PATCH and DELETE also needs an Origin from
+    members) or "sign-in" (the sign-in routes: anyone, signed in or not; a
+    browser navigates to start and callback, and the app POSTs sign-out).
+    With OpenID Connect sign-in, any answer may also carry Set-Cookie
+    (SetCookie): a session whose role was read again gets its new cookie,
+    and an ended one is cleared.
+    Every POST, PUT, PATCH and DELETE also needs an Origin from
     ARCHIVE_WEB_ORIGINS (403 origin_refused). A request body over 64 KiB is
     413 payload_too_large on every route. Every answer has Cache-Control:
     no-store unless the operation says otherwise. Errors are ApiError. Every
@@ -76,6 +83,80 @@ paths:
               schema: { $ref: "#/components/schemas/MeResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /api/auth/sign-in:
+    get:
+      operationId: signIn
+      tags: [auth]
+      summary: Starts sign-in at the OpenID Connect provider (the code flow with PKCE S256). A page navigation, not a fetch.
+      x-auth: sign-in
+      responses:
+        "302":
+          description: To the provider's authorize endpoint, with a new sign-in state cookie (state, nonce and the PKCE verifier, sealed; 10 minutes).
+          headers:
+            Location:
+              description: The provider's authorize endpoint, with response_type, client_id, redirect_uri, scope, state, nonce, code_challenge and code_challenge_method.
+              required: true
+              schema: { type: string, pattern: "^https?://[^?#]+[?]response_type=code&" }
+            Set-Cookie:
+              description: The sign-in state cookie (HttpOnly, SameSite=Lax, Path=/; Secure and __Host- over https).
+              required: true
+              schema: { $ref: "#/components/schemas/SetCookie" }
+        "303":
+          description: Sign-in isn't set up (no ARCHIVE_OIDC_ISSUER).
+          headers:
+            Location:
+              required: true
+              schema: { type: string, const: "/#sign-in=unavailable" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/SignInUnavailable" }
+  /api/auth/callback:
+    get:
+      operationId: signInCallback
+      tags: [auth]
+      summary: Where the provider sends the browser back. Checks iss and state against the sign-in state cookie, swaps the code, checks the ID token, then sets the session cookie.
+      description: |
+        The sign-in state cookie is cleared whatever happens. Any check that
+        fails, an error from the provider among them, ends at
+        /#sign-in=failed with no session. A member gets a session too;
+        AccessPolicy refuses it (403) on every account route.
+      x-auth: sign-in
+      parameters:
+        - { name: code, in: query, required: false, schema: { type: string } }
+        - { name: state, in: query, required: false, schema: { type: string } }
+        - { name: iss, in: query, required: false, schema: { type: string } }
+        - { name: error, in: query, required: false, schema: { type: string } }
+        - { name: error_description, in: query, required: false, schema: { type: string } }
+        - { name: error_uri, in: query, required: false, schema: { type: string } }
+      responses:
+        "303":
+          description: To the app, signed in (/), or with the reason sign-in didn't work (/#sign-in=failed), or isn't set up (/#sign-in=unavailable).
+          headers:
+            Location:
+              required: true
+              schema: { type: string, enum: ["/", "/#sign-in=failed", "/#sign-in=unavailable"] }
+            Set-Cookie:
+              description: Clears the sign-in state cookie and, when signed in, sets the session cookie (24 hours at most).
+              schema: { $ref: "#/components/schemas/SetCookie" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /api/auth/sign-out:
+    post:
+      operationId: signOut
+      tags: [auth]
+      summary: Ends the Archive session. Revokes its refresh token at the provider, which ends its token family there, and clears both cookies whatever the provider answers. The provider's own session stays.
+      x-auth: sign-in
+      responses:
+        "204":
+          description: Signed out of Archive.
+          headers:
+            Set-Cookie:
+              description: Clears the sign-in state and session cookies (Max-Age=0).
+              required: true
+              schema: { $ref: "#/components/schemas/SetCookie" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
   /api/folders:
@@ -499,12 +580,21 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ApiError" }
+    SignInUnavailable:
+      description: The sign-in provider didn't answer, or its discovery document isn't one the api takes (sign_in_unavailable).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
     QuotaExceeded:
       description: The store has no room for the file (quota_exceeded).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ApiError" }
   schemas:
+    SetCookie:
+      description: One of the api's two cookies, set or cleared (Max-Age=0).
+      type: string
+      pattern: "^(__Host-)?archive-(signin|session)=[A-Za-z0-9_-]*; Max-Age=[0-9]+; Path=/; HttpOnly; SameSite=Lax(; Secure)?$"
     Uuid:
       type: string
       format: uuid
@@ -813,6 +903,7 @@ components:
         - grant_refused
         - store_unavailable
         - database_unavailable
+        - sign_in_unavailable
         - not_implemented
         - internal
     ApiError:

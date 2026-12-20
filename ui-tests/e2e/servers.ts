@@ -61,7 +61,14 @@ export async function startExtraSite(devAccount: string, apiPort: number, webPor
     ARCHIVE_WEB_ORIGINS: webUrl,
     ARCHIVE_STORE_DATA_DIR: "",
   };
-  const webEnv: NodeJS.ProcessEnv = { ...env, DATABASE_URL: "", ARCHIVE_GRANT_PRIVATE_KEY: "", ARCHIVE_DEV_ACCOUNT: "" };
+  const webEnv: NodeJS.ProcessEnv = {
+    ...env,
+    DATABASE_URL: "",
+    ARCHIVE_GRANT_PRIVATE_KEY: "",
+    ARCHIVE_DEV_ACCOUNT: "",
+    ARCHIVE_OIDC_CLIENT_SECRET: "",
+    ARCHIVE_SESSION_SECRET: "",
+  };
   const output: string[] = [];
   const [command = "java", ...args] = API_COMMAND;
   const api = start(command, args, env, output);

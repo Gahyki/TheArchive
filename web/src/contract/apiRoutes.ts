@@ -16,14 +16,16 @@ import { CreateUploadRequest, UploadGrantResponse } from "./uploads.js";
 
 export type ApiRoute = RouteDefinition & {
   path: keyof ApiPaths & `/api/${string}`;
-  /** none: anyone. account: an admitted Archive account (owner or premium). */
-  auth: "none" | "account";
+  /** none: anyone. account: an admitted Archive account (owner or premium). sign-in: anyone, signed in or not. */
+  auth: "none" | "account" | "sign-in";
 };
 
 /**
- * Every api route. All "account" routes need a signed-in owner or premium
- * account; every POST, PUT, PATCH and DELETE also needs an allowed Origin.
- * Errors are ApiError. openapi/api.yaml is the contract; checks.ts holds this table to it.
+ * Every api route the app fetches. All "account" routes need a signed-in owner
+ * or premium account; every POST, PUT, PATCH and DELETE also needs an allowed
+ * Origin. Errors are ApiError. Sign-in's start and callback are page
+ * navigations, not fetches (auth.ts). openapi/api.yaml is the contract;
+ * checks.ts holds this table to it.
  */
 export const apiRoutes = {
   health: {
@@ -41,6 +43,7 @@ export const apiRoutes = {
     successStatus: 200,
   },
   me: { method: "GET", path: "/api/me", auth: "account", response: MeResponse, successStatus: 200 },
+  signOut: { method: "POST", path: "/api/auth/sign-out", auth: "sign-in", response: null, successStatus: 204 },
   listFolders: {
     method: "GET",
     path: "/api/folders",

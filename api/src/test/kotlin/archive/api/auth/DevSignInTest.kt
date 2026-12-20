@@ -12,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -29,7 +30,9 @@ class DevSignInTest {
 
     private fun pick(env: Map<String, String>, bindHost: String, forwardedHeadersTrusted: Boolean = false): Picked {
         val logs = mutableListOf<String>()
-        return Picked(AccountResolvers.pick(Settings(env::get), bindHost, forwardedHeadersTrusted) { logs += it }, logs)
+        val signIn = AccountResolvers.pick(Settings(env::get), bindHost, forwardedHeadersTrusted, listOf("http://127.0.0.1:4300")) { logs += it }
+        assertNull(signIn.oidc)
+        return Picked(signIn.resolver, logs)
     }
 
     @Test
@@ -124,14 +127,6 @@ class DevSignInTest {
             )
             assertTrue("premium@example.com (premium)" in picked.logs.joinToString("\n"))
         }
-    }
-
-    @Test
-    fun `an OIDC issuer stops the api, because that client isn't built yet`() {
-        val error = assertFailsWith<IllegalStateException> {
-            pick(mapOf("ARCHIVE_OIDC_ISSUER" to "https://app.gahyki.com", "ARCHIVE_DEV_ACCOUNT" to "o@example.com:owner"), "127.0.0.1")
-        }
-        assertTrue(error.message.orEmpty().startsWith("ARCHIVE_OIDC_ISSUER is set, but OIDC sign-in isn't built yet"))
     }
 
     private val dev = DevAccountResolver(owner) {}

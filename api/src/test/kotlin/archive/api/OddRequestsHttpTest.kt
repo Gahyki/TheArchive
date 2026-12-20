@@ -1,5 +1,6 @@
 package archive.api
 
+import archive.api.auth.SignInRoutes
 import archive.api.status.FakeStoreServer
 import archive.api.testing.ApiHttpTest
 import archive.api.testing.TestAccounts
@@ -56,6 +57,8 @@ class OddRequestsHttpTest : ApiHttpTest() {
             json = body != null,
             served = served + if ("GET" in served) setOf("HEAD") else emptySet(),
         )
+        // The sign-in routes answer anyone; a path below them is an account route (401).
+        val signIn = mapOf("path" to setOf(401), "body" to setOf(413))
         val folders = setOf("GET", "POST")
         val folder = setOf("PATCH", "DELETE")
         val asset = setOf("GET", "PATCH", "DELETE")
@@ -79,6 +82,9 @@ class OddRequestsHttpTest : ApiHttpTest() {
             route("POST", "/api/uploads/$nothing/complete", setOf(404)),
             route("DELETE", "/api/uploads/$nothing", setOf(404)),
             route("GET", "/api/me/$marker", setOf(404)),
+            Route("GET", SignInRoutes.START, ok = setOf(303), refusals = signIn, served = setOf("GET", "HEAD")),
+            Route("GET", "${SignInRoutes.CALLBACK}?code=$marker&state=$marker&iss=$marker", ok = setOf(303), refusals = signIn, served = setOf("GET", "HEAD")),
+            Route("POST", SignInRoutes.SIGN_OUT, listOf(OddRequests.HOST, "Origin" to TestAccounts.WEB_ORIGIN), "", setOf(204), signIn + ("Origin" to setOf(403))),
             Route("GET", "/$marker/", ok = setOf(404), refusals = mapOf("body" to setOf(413))),
             Route(
                 "OPTIONS", "/api/folders", owner + ("Origin" to TestAccounts.WEB_ORIGIN) + ("Access-Control-Request-Method" to "POST"),

@@ -90,3 +90,18 @@ test("errors carry the api's code; no answer is a network error", async () => {
   });
   await assert.rejects(offline.status(), (error: unknown) => error instanceof RequestError && error.code === "network");
 });
+
+test("sign-out is a POST with no body to the api's sign-out route; its 204 gives nothing back", async () => {
+  const { fetcher, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+  const api = createArchiveApi({ fetch: fetcher });
+  assert.equal(await api.signOut(), undefined);
+  assert.equal(calls[0]?.url, "/api/auth/sign-out");
+  assert.equal(calls[0]?.init.method, "POST");
+  assert.equal(calls[0]?.init.body, undefined);
+  assert.equal(calls[0]?.init.credentials, "same-origin");
+
+  const refused = createArchiveApi({
+    fetch: fakeFetch(() => json({ error: { code: "origin_refused", message: "Not from here." } }, 403)).fetcher,
+  });
+  await assert.rejects(refused.signOut(), (error: unknown) => error instanceof RequestError && error.code === "origin_refused");
+});

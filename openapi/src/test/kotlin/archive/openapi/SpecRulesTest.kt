@@ -15,17 +15,18 @@ class SpecRulesTest {
     }
 
     @Test
-    fun `api paths are all under api and state-changing ones need an account`() {
+    fun `api paths are all under api and state-changing ones need an account, but sign-out`() {
         for (operation in OpenApiSpec.api.operations) {
             assertTrue(operation.pathTemplate.startsWith("/api/"), operation.toString())
             val auth = operation.node.path("x-auth").asString()
-            assertTrue(auth == "none" || auth == "account", "$operation has x-auth $auth")
-            if (operation.method != "GET") {
+            assertTrue(auth in setOf("none", "account", "sign-in"), "$operation has x-auth $auth")
+            if (operation.method != "GET" && operation.id != "signOut") {
                 assertEquals("account", auth, operation.toString())
             }
         }
-        val public = OpenApiSpec.api.operations.filter { it.node.path("x-auth").asString() == "none" }.map { it.id }
-        assertEquals(listOf("health"), public)
+        val byAuth = OpenApiSpec.api.operations.groupBy({ it.node.path("x-auth").asString() }, { it.id })
+        assertEquals(listOf("health"), byAuth["none"])
+        assertEquals(listOf("signIn", "signInCallback", "signOut"), byAuth["sign-in"])
     }
 
     @Test

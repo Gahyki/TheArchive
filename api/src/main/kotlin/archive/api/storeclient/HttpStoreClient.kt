@@ -117,10 +117,10 @@ class HttpStoreClient(
     }
 }
 
-private class AnswerTooLarge(val status: Int) : IOException("The store's answer is too large.")
+internal class AnswerTooLarge(val status: Int) : IOException("The answer is too large.")
 
 /** Collects an answer of at most cap bytes; past that it stops reading and fails. */
-private class CappedBody(private val cap: Int, private val status: Int) : HttpResponse.BodySubscriber<ByteArray> {
+internal class CappedBody(private val cap: Int, private val status: Int) : HttpResponse.BodySubscriber<ByteArray> {
     private val result = CompletableFuture<ByteArray>()
     private val bytes = ByteArrayOutputStream()
     private var subscription: Flow.Subscription? = null

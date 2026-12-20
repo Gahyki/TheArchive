@@ -4,35 +4,28 @@ import archive.api.contract.Account
 import archive.api.contract.Role
 
 /**
- * Where real sign-in plugs in (not built yet). app.gahyki.com becomes an
- * OpenID Connect provider, and the api a client of it:
+ * Sign-in from app.gahyki.com, an OpenID Connect provider, with the api as
+ * its client (a confidential one: client_secret_basic, the code flow with
+ * PKCE S256, RS256 ID tokens).
  *
- * - env: ARCHIVE_OIDC_ISSUER (https://app.gahyki.com), plus a client id, a
- *   client secret, the redirect URL and a session secret (32 or more random
- *   bytes, for sealing the session cookie). AccountResolvers.pick returns
- *   the OIDC resolver when the issuer is set; today it stops the api instead.
- * - routes, listed in SignInRoutes.PUBLIC_PATHS: start (authorization code
- *   flow with PKCE; state, nonce and the verifier in an HttpOnly,
- *   SameSite=Lax cookie), callback (a GET redirect: check state, swap the
- *   code, verify the ID token against the issuer's JWKS: iss, aud = the
- *   client id, nonce, exp), then a session cookie (HttpOnly, Secure,
- *   SameSite=Lax) sealed with the session secret, holding the claims, the
- *   refresh token and when the role was last read. Sign-out is a POST from
- *   the app, so it passes the Origin check.
- * - the resolver reads that session and maps the claims with accountFrom.
- *   Members get as far as AccessPolicy.admits, which refuses them (403).
- * - a premium account that lapses loses Archive within 5 minutes: when the
- *   role is older than that, the resolver reads it again (refresh token and
- *   userinfo) before answering. A failed read, or a member role, ends the
- *   session. Sessions end after 24 hours regardless.
+ * - env: OidcSettings, read by AccountResolvers.pick, which gives the
+ *   OidcResolver when ARCHIVE_OIDC_ISSUER is set.
+ * - routes: SignInController (start, callback, sign-out), in
+ *   SignInRoutes.PUBLIC_PATHS.
+ * - cookies (OidcClient): the sign-in state for 10 minutes, then the session
+ *   (sub, email, role, the refresh token, when it began and when the role was
+ *   read), both sealed (SealedCookie). Sessions end after 24 hours.
+ * - OidcResolver reads the role again once it is 5 minutes old, so an account
+ *   that lapses, signs out at app.gahyki.com or is removed loses Archive
+ *   within 5 minutes. Members get a session, then 403 from
+ *   AccessPolicy.admits, until that read ends it.
  * - access uses only sub and role; email is shown (as the uploader), never
  *   checked, and only a verified one is taken.
- * - with a session cookie, any cross-site GET that changes state would need
- *   CSRF protection beyond the Origin check (there are none).
+ * - CSRF: every POST, sign-out too, needs the Origin check; the only GETs
+ *   that change anything are start and callback, and the callback signs in
+ *   only with the state its state cookie holds.
  */
 object Oidc {
-    const val ISSUER_ENV = "ARCHIVE_OIDC_ISSUER"
-
     /** The ID token (or userinfo) claim that carries TheWeb's role: owner, premium or member. */
     const val ROLE_CLAIM = "role"
 

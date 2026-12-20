@@ -5,11 +5,11 @@ files live on the owner's own machine. Folders, photos and videos from Apple
 and Android phones, PDFs and audio; tags for when a thing was made and who is
 in it; and a status that shows whether the owner's machine is on.
 
-The web app and the api deploy to Vercel, at archive.gahyki.com, with sign-in
-closed until real sign-in exists (`vercel.json`; [pc-setup.md](pc-setup.md),
-section 4). File bytes never pass through Vercel: browsers send and fetch
-them straight to and from the store on the owner's machine, with short-lived
-grants the api signs. The store isn't there yet; it runs locally on loopback.
+The web app and the api deploy to Vercel, at archive.gahyki.com
+(`vercel.json`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
+app.gahyki.com (Accounts and access). File bytes never pass through Vercel:
+browsers send and fetch them straight to and from the store on the owner's
+machine, with short-lived grants the api signs. The store isn't there yet; it runs locally on loopback.
 
 ## Parts
 
@@ -147,7 +147,10 @@ browser.
   yet, so every source is `'self'` (`web/tests/vercelConfig.test.ts`).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
-  token CSRF is off because this replaces it; there are no cookies yet.
+  token CSRF is off because this replaces it. The api's two cookies are
+  HttpOnly and SameSite=Lax (Accounts and access), and no GET changes anything
+  but sign-in's own: the callback signs in only with the state its state cookie
+  holds, so a link from another site can't sign anyone into another account.
 - Every input is validated: strict JSON reading (unknown fields, duplicate
   keys, wrong types and text-for-numbers are refused), then the contract's
   rules (`archive.api.contract`). JSON bodies are at most 64 KiB.
@@ -278,7 +281,7 @@ on any artifact left without a sha256.
 
 `openapi/api.yaml` and `openapi/store.yaml` (OpenAPI 3.1) are the one
 contract: every route, request, answer, status and header. Api operations
-say `x-auth` (`none` or `account`), store operations `x-grant` (the grant
+say `x-auth` (`none`, `account` or `sign-in`), store operations `x-grant` (the grant
 action) and `x-caller`. Response objects allow no extra fields, so a server
 that sends one fails its tests. They match the TypeScript reference's HTTP
 contract, except that paths use `{param}` templates.
@@ -358,9 +361,10 @@ line over its limit stays 414.
 The firewall checks a header only when something reads it, so `HeaderCheck`
 reads them all first, and a header the firewall refuses (a C1 control
 character, such as NEL) is 400 `invalid_request` before any route runs, and
-not logged. It leaves `Cookie` out: the api reads no cookie, and a browser
-sends the host's cookies as they are, so one in UTF-8 (which Tomcat reads as
-ISO-8859-1, with C1 controls) would refuse every request. The firewall also
+not logged. It leaves `Cookie` out: the api reads only its own two cookies, as
+Tomcat parses them, and a browser sends the host's cookies as they are, so
+one in UTF-8 (which Tomcat reads as ISO-8859-1, with C1 controls) would
+refuse every request. The firewall also
 checks parameter names, and Spring reads a POSTed form's parameters for any
 `@RequestBody` route, inside the route: `ApiErrors` answers that refusal, and
 a query or form Tomcat can't read (`InvalidParameterException`), with the
@@ -386,9 +390,10 @@ For route code:
   to people. Request DTOs' `validated()` throw `InvalidInput`, which becomes
   400 `invalid_request` with `field: message`. Anything else is logged and
   answered 500 `internal`, generically.
-- Seams (beans): `AccountResolver` (local sign-in when set up, else
-  `RefuseEveryone`), `AccessPolicy` (`ArchiveAccess`), `GrantIssuer`
-  (`GrantsNotSetUp`, 503 `not_implemented`, without a private key),
+- Seams (beans): `AccountResolver` (OIDC when `ARCHIVE_OIDC_ISSUER` is set,
+  else local sign-in when set up, else `RefuseEveryone`), `AccessPolicy`
+  (`ArchiveAccess`), `GrantIssuer` (`GrantsNotSetUp`, 503 `not_implemented`,
+  without a private key),
   `StoreClient` (health, complete, blob info, delete; the timeout covers the
   whole call, body included; answers over 64 KiB, redirects and answers that
   aren't the contract are errors, so a field the store adds to an answer
@@ -406,8 +411,9 @@ connects with `sslmode=verify-full` against the JDK's trust store,
 included, since pgjdbc would take them over the URL's own host; a `jdbc:`
 URL is taken as it is),
 `ARCHIVE_STORE_URL` (as browsers reach the store), `ARCHIVE_STORE_INTERNAL_URL`
-(as the api does), `ARCHIVE_WEB_ORIGINS`, `ARCHIVE_MAX_FILE_BYTES`. Bad values
-stop start-up with a message naming the variable, never its value.
+(as the api does), `ARCHIVE_WEB_ORIGINS`, `ARCHIVE_MAX_FILE_BYTES`, and
+sign-in's five (Accounts and access). Bad values stop start-up with a message
+naming the variable, never its value.
 
 Database: Flyway SQL migrations in `api/src/main/resources/db/migration`, run
 at start-up, plain SQL through Spring's `JdbcClient` (no ORM). `V1__initial`
@@ -429,6 +435,9 @@ are new migrations.
 | health | GET /api/health | none |
 | status | GET /api/status | account |
 | me | GET /api/me | account |
+| signIn | GET /api/auth/sign-in | sign-in |
+| signInCallback | GET /api/auth/callback | sign-in |
+| signOut | POST /api/auth/sign-out | sign-in |
 | listFolders | GET /api/folders | account |
 | createFolder | POST /api/folders | account |
 | updateFolder | PATCH /api/folders/{folderId} | account |
@@ -604,11 +613,130 @@ premium > member); members are refused (403).
   settings (`server.tomcat.remoteip.remote-ip-header`, `.protocol-header`),
   which add Tomcat's `RemoteIpValve` whatever the strategy says. And at
   request time it refuses any request that valve rewrote.
-- Later, OIDC: app.gahyki.com becomes an OpenID Connect provider and the api
-  its client, as another `AccountResolver` picked in `AuthConfig` when its
-  settings are present, with its routes in `SignInRoutes.PUBLIC_PATHS`. The
-  plan (settings, routes, cookies, the role read again within 5 minutes,
-  24-hour sessions) is `archive.api.auth.Oidc`'s KDoc.
+- OIDC: app.gahyki.com (TheWeb) is an OpenID Connect provider and the api
+  its client, `OidcResolver`, which `AuthConfig` picks when
+  `ARCHIVE_OIDC_ISSUER` is set (below). The issuer and `ARCHIVE_DEV_ACCOUNT`
+  together stop the api.
+
+### Sign-in from app.gahyki.com
+
+A confidential client: the code flow with PKCE S256, `client_secret_basic`,
+RS256 ID tokens. JDK only (`java.net.http`, `Signature`, `Cipher`, `Mac`), no
+OAuth or JWT library. `archive.api.auth`: `OidcSettings`, `ProviderClient`,
+`IdToken`, `SealedCookie`, `OidcClient`, `OidcResolver`, `SignInController`.
+
+Settings: all five, or none. Any one missing or bad stops the api with a
+message naming the variable, never its value, and so does any of the last
+four without the issuer.
+
+| Name | What |
+| --- | --- |
+| `ARCHIVE_OIDC_ISSUER` | `https://app.gahyki.com/api/oauth2`; https, or http on a loopback or `.localhost` host. Compared exactly with the discovery document's `issuer`, the ID token's `iss` and the callback's `iss`. |
+| `ARCHIVE_OIDC_CLIENT_ID` | The id TheWeb's `OIDC_CLIENTS` gives the Archive (`archive`): `^[a-z][a-z0-9-]{0,31}$`. |
+| `ARCHIVE_OIDC_CLIENT_SECRET` | Its secret: 43 or more base64url characters, as TheWeb's `oidc:client` makes it. Never logged. |
+| `ARCHIVE_OIDC_REDIRECT_URL` | `<the web's origin>/api/auth/callback`, on an origin in `ARCHIVE_WEB_ORIGINS`. Its scheme, never the request's, decides `Secure` and the `__Host-` names. |
+| `ARCHIVE_SESSION_SECRET` | base64 or base64url of 32 or more random bytes, not the client secret. The cookies' keys come from it; a new one ends every session. |
+
+The routes (`SignInRoutes.PUBLIC_PATHS`) are always served. Without the issuer,
+start and callback send the browser to `/#sign-in=unavailable` and sign-out
+clears both cookies.
+
+- `GET /api/auth/sign-in` (start): a new state, nonce and PKCE verifier go in
+  the state cookie, then a 302 to the provider's authorize endpoint (scope
+  `openid email`). A provider that doesn't answer, or a discovery document the
+  api doesn't take, is 503 `sign_in_unavailable`.
+- `GET /api/auth/callback`: the state cookie is cleared whatever happens.
+  `iss` must be the issuer and `state` the cookie's (compared in constant
+  time); then the code is swapped with the verifier, the ID token checked, and
+  its claims made an account (`Oidc.accountFrom`: `sub`, a verified email and
+  a known role). A 303 to `/` with the session cookie, or to
+  `/#sign-in=failed` with none. A member gets a session too, then 403 on every
+  account route (`AccessPolicy.admits`).
+- `POST /api/auth/sign-out` (the Origin check applies): revokes the session's
+  refresh token at the provider, which ends its whole token family there,
+  and clears both cookies whatever the provider answers; 204. The provider's
+  own session stays, so the next Sign in may go straight through; the web's
+  signed-out page says the person may still be signed in at app.gahyki.com.
+
+Cookies: both HttpOnly, SameSite=Lax, Path=/ and no Domain. Over https they
+are Secure, with the `__Host-` prefix (`__Host-archive-session`), so only
+this host can set or read them; on http loopback (local runs) the plain names.
+Each is a sealed JSON object: a version byte, a random 96-bit nonce and
+AES-256-GCM, with the cookie's name as associated data and its own key,
+HMAC-SHA256 of its purpose under the session secret.
+
+| Cookie | Holds | Lives |
+| --- | --- | --- |
+| `archive-signin` | state, nonce, PKCE verifier, when sign-in started | 10 minutes; cleared at the callback, so used once |
+| `archive-session` | `sub`, email, role, the refresh token, when it signed in and when the role was read | 24 hours from sign-in, whatever happens in between |
+
+The 5-minute window: a role read less than 5 minutes ago is taken as it is,
+with no call. Once older, the next request reads it again before it is
+answered: the refresh grant, then userinfo with the new access token, which
+must name the same `sub`, and whose claims go through `Oidc.accountFrom`. A
+clear no (`invalid_grant`, userinfo refused, another `sub`, claims it
+refuses, a member role) ends the session at once (401, and the cookie
+cleared). No answer, a timeout, a 5xx or a 429 gets one more try, one for
+the whole read (refresh and userinfo together), each call within 5 s and all
+of it within 10 s, then ends it too. A good read rewrites
+the cookie (the new refresh token, the time it was read). Parallel requests
+with the same cookie share one read on an instance, and those that come
+within 30 s after take its outcome. The sign-in routes never read again. So a
+sign-out at app.gahyki.com, `owner:sign-out`, a member's removal or a role
+change reaches the Archive within 5 minutes, and an app.gahyki.com that
+doesn't answer signs Archive users out at their next read. Until then a
+session cookie is good on its own, a copied one too, even after Sign out. If
+sign-out's revoke didn't work (the api's WARN "Sign-out cleared the session,
+but the provider didn't revoke its tokens"), a copied cookie is read again and
+stays good until its 24 hours, app.gahyki.com's session or a role change end
+it.
+
+`ProviderClient`: HTTP/1.1 only (on plain http the JDK's HTTP/2 default sends
+an h2c Upgrade that a Vite preview never answers), no redirects, answers over
+64 KiB refused, 5 s per call. The discovery document is fetched when first
+needed and kept once one checks out: its issuer must be the setting exactly,
+and every endpoint and `jwks_uri` on the issuer's own origin, so the client
+secret goes nowhere else. The keys are kept too, fetched again for an unknown
+`kid` at most once a minute. The client's id and secret go in
+`Authorization: Basic`, each form-url-encoded first (RFC 6749 2.3.1).
+
+`IdToken`: RS256 only, checked with the JDK's `Signature`. The header is
+exactly `alg` RS256 and `kid` (and `typ` JWT), so `none`, HS256, `crit` and
+any other member are refused; `aud` is the client id (a string, or an array
+of just it); `iss`, `exp` (60 s skew), `iat` not ahead and `nonce` the one
+sent; strict JSON and canonical base64url.
+
+Access uses `sub` and the role only. The email is shown (as the uploader),
+never checked, and only a verified one is taken (TheWeb sends
+`email_verified` true for every account it admits). The cookies' payloads and
+the provider's answers are JSON trees, never classes Jackson reflects on, so
+`JsonShapeHints` needs nothing for them. Sign-in's log lines are fixed
+sentences, with the provider's error code when it is a standard one (RFC
+6749's, 6750's and 7009's, and OpenID Connect Core's): never a code, a
+state, a token, a cookie or a secret. A failed call to the provider is a
+WARN, but for `invalid_grant` from the token endpoint (a refused code or
+refresh token), which is how a used code or an ended session shows; so a
+wrong client secret shows as "The provider answered 401 (invalid_client) to
+the token request." A 401 from userinfo is a WARN too: it comes right after
+a refresh that worked, and an ended session fails at the refresh. A standard
+error the provider sends the browser back with, once the state checks out,
+is a WARN too, but for `access_denied` (the account refused).
+
+The web: Sign in is a link to the start route (`web/src/auth.ts`). The
+callback's `#sign-in=failed` or `#sign-in=unavailable` is read once at load,
+taken out of the address and shown on the signed-out page ("Sign-in didn't
+work. Try again.", "Sign-in isn't set up yet."), until an Archive sign-out.
+Sign out, in the header and on the refused page, POSTs sign-out, then shows
+the signed-out page, with the focus on its heading and its note announced.
+
+Checked locally on the native image (`scripts/e2e-theweb.sh` with
+`ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
+and every call to the provider, a read of the role and sign-out's revoke
+included; CI doesn't run it. UNVERIFIED: its HTTPS to app.gahyki.com, and how
+long a call takes when app.gahyki.com's container or database has to start
+first, which a read's 10 s must cover, and so must the 5 s each call gets at
+start and callback (a new instance's first start fetches the discovery
+document too).
 
 `AccessPolicy` (`archive.api.access`) is the one place that decides what an
 account can see and do with folders and assets: `admits(account)` and
@@ -768,6 +896,26 @@ the answers it asks for itself; a store spec checks the error answers too.
 
 `ARCHIVE_E2E_NATIVE=1` runs the same specs with the api as its native image.
 
+`scripts/e2e-theweb.sh` signs in for real, against a TheWeb checkout: TheWeb's
+app-host fixture and preview as the provider (its ports moved as its
+`scripts/ui-kotlin.sh` moves them; its app host `http://app.localhost:<portbase+5>`),
+and the Archive's store, api and web as the client, from each committed HEAD,
+with one throwaway Postgres and fresh keys and secrets. Before any browser it
+checks TheWeb's discovery document and that the api can start a sign-in (the
+api reaches `app.localhost` as a browser does; Java takes its IPv4 address
+first, where the preview listens). `ui-tests/e2e-theweb/` then covers: a
+premium account through TheWeb's form (password and a TOTP code from the
+fixture's secret, each step used once) and back signed in, with just the
+session cookie and its flags; an Archive sign-out, 401 after, and TheWeb
+refusing the session's last refresh token (so the revoke happened); a second
+sign-in straight through; a forged callback state signing nobody in, and the
+state cookie gone after one try; the owner; a member's refused page; no page
+error at either site; and no secret, code, state, nonce, verifier, refresh
+token or cookie in either server's log. `ARCHIVE_E2E_SLOW=1` adds a sign-out
+at TheWeb and a move to member there (the fixture's `/test-only/role`), each
+ending the Archive session once its role is 5 minutes old;
+`ARCHIVE_E2E_NATIVE=1` runs the api's native image.
+
 ## Running and checking
 
 - `scripts/dev.sh`: the store, the api and the web from `.env`, on
@@ -793,6 +941,10 @@ the answers it asks for itself; a store spec checks the error answers too.
   contract check, typecheck, lint, build, that the build holds no local path
   (`scripts/check-web-build.sh`, and its tests) and unit tests. Prints
   `name=rc` lines and `verify=<rc>`.
+- `scripts/e2e-theweb.sh <theweb-checkout> <name> <portbase>`: sign-in
+  through TheWeb (End-to-end tests), on `<portbase>` to `<portbase>+8`. The
+  TheWeb checkout needs its `node_modules`; its HEAD needs the provider and
+  the app-host fixture's OIDC settings.
 - `scripts/ui.sh <worktree> <name> <portbase> [pgport]`: Playwright on the
   committed HEAD in a temp copy, web on `<portbase>`; `ARCHIVE_E2E=1` adds the
   end-to-end projects (above) with a throwaway Postgres on `<pgport>` (0 or
@@ -888,8 +1040,6 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 
 ## Later (no redesign needed)
 
-- Real sign-in (OIDC, Accounts and access). Until then the deployed api
-  refuses everyone but `/api/health`.
 - The store's origin in the deployed CSP: it can't be in `vercel.json`
   (the leak guard), so the web's headers must take it from a Vercel setting
   at build or request time (`vercel.ts`, or a header transform that reads a

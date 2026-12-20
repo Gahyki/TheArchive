@@ -26,7 +26,7 @@ read_env_file() {
 }
 
 # The api's secrets: the store and the web never get them, from .env or from the shell.
-API_SECRETS=(ARCHIVE_GRANT_PRIVATE_KEY DATABASE_URL ARCHIVE_DEV_ACCOUNT)
+API_SECRETS=(ARCHIVE_GRANT_PRIVATE_KEY DATABASE_URL ARCHIVE_DEV_ACCOUNT ARCHIVE_OIDC_CLIENT_SECRET ARCHIVE_SESSION_SECRET)
 
 is_api_secret() {
   local name

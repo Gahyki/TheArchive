@@ -240,7 +240,7 @@ class AppHttpTest : ApiHttpTest() {
     }
 
     @Test
-    fun `a cookie in raw UTF-8 or with a C1 control changes nothing, since the api reads no cookie`() {
+    fun `a cookie in raw UTF-8 or with a C1 control changes nothing, since the api reads only its own`() {
         // Browsers send a host's cookies as they are; Tomcat reads UTF-8 bytes as ISO-8859-1, so the euro sign has a C1 control.
         val owner = "Host: x\r\n${TestAccounts.HEADER}: ${TestAccounts.OWNER.sub}\r\n"
         for (cookie in listOf("theme=\u00e2\u0082\u00ac", "a=b\u0085")) {
