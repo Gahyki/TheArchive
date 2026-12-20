@@ -9,7 +9,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 WORKDIR /src
 # Gradle's own files and every subproject's build file first, all help needs, so the Gradle distribution
 # and the plugins stay in a cached layer until one of these files or the builder image changes. help's
-# .gradle holds the hashes it checked; it goes, so nativeCompile verifies every artifact again.
+# .gradle holds the hashes it checked; it goes, so nativeCompile verifies again every file it reads.
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle gradle
 COPY grant/build.gradle.kts grant/build.gradle.kts
@@ -17,7 +17,7 @@ COPY openapi/build.gradle.kts openapi/build.gradle.kts
 COPY api/build.gradle.kts api/build.gradle.kts
 # settings.gradle.kts names the store too; its build file is enough to configure it.
 COPY store/build.gradle.kts store/build.gradle.kts
-RUN ./gradlew --no-daemon --console=plain -Pnative help && rm -rf .gradle api/build
+RUN ./gradlew --no-daemon --console=plain help && rm -rf .gradle
 COPY grant grant
 COPY openapi openapi
 COPY api api

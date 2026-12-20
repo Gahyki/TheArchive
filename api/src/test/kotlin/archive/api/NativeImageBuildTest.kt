@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 /** What the image Vercel builds from api/Dockerfile relies on, which only that build would show. */
 class NativeImageBuildTest {
     private val stages = File("Dockerfile").readText().split(Regex("(?m)^FROM ")).drop(1)
-    private val help = Regex("^RUN \\./gradlew --no-daemon --console=plain -Pnative help(?: |$)")
+    private val help = Regex("^RUN \\./gradlew --no-daemon --console=plain help(?: |$)")
 
     @Test
     fun `native-image fits Vercel's 8 GB build machine and makes a binary any x86-64 runs`() {
@@ -44,14 +44,14 @@ class NativeImageBuildTest {
     }
 
     @Test
-    fun `nativeCompile starts with no project cache, so it hashes and verifies every cached artifact again`() {
+    fun `nativeCompile starts with no project cache, so it verifies again every cached file it reads`() {
         // help's .gradle keeps the hashes it checked, reused for a file whose size and mtime stay.
         assertEquals(
-            listOf("RUN ./gradlew --no-daemon --console=plain -Pnative help && rm -rf .gradle api/build"),
+            listOf("RUN ./gradlew --no-daemon --console=plain help && rm -rf .gradle"),
             stages[0].lines().filter { help.containsMatchIn(it) },
         )
         // And the sources' COPY can't bring the checkout's in.
         val ignored = File("../.dockerignore").readLines()
-        assertTrue("**/.gradle/" in ignored && "**/build/" in ignored, ignored.joinToString("\n"))
+        assertTrue("**/.gradle/" in ignored, ignored.joinToString("\n"))
     }
 }
