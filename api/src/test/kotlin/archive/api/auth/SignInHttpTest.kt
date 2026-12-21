@@ -66,6 +66,12 @@ class SignInHttpTest : OidcHttpTest() {
         return assertNotNull(value(answer, SESSION_COOKIE)).also { assertTrue(it.isNotEmpty()) }
     }
 
+    /** The token endpoint answering with this ID token, as it is. */
+    private fun answerIdToken(idToken: String) = provider.on(TOKEN) { exchange, _ ->
+        val tokens = mapOf("access_token" to "fake-access-token-0", "token_type" to "Bearer", "refresh_token" to "fake-refresh-token-0")
+        answer(exchange, 200, tokens + ("id_token" to idToken))
+    }
+
     private fun assertFailed(answer: SpecResponse) {
         assertEquals(303, answer.status)
         assertEquals(SignInController.FAILED, answer.header("Location"))
@@ -127,9 +133,16 @@ class SignInHttpTest : OidcHttpTest() {
 
     @Test
     fun `a callback that doesn't check out fails, with no session and the state cookie cleared`() {
+        fun twoStateCookies(s: Started, first: String, second: String) = http.get(
+            "${SignInRoutes.CALLBACK}?${answered(s, issuer = provider.issuer)}",
+            mapOf("Cookie" to "$STATE_COOKIE=$first; $STATE_COOKIE=$second"),
+        )
         val cases: List<Pair<String, (Started) -> SpecResponse>> = listOf(
             "no state cookie" to { s -> callback(answered(s, issuer = provider.issuer)) },
             "another state" to { s -> callback(answered(start(), issuer = provider.issuer), s.cookie) },
+            "no state" to { s -> callback("code=fake-code-1&iss=${encode(provider.issuer)}", s.cookie) },
+            "two state cookies, this one first" to { s -> twoStateCookies(s, s.cookie, start().cookie) },
+            "two state cookies, this one last" to { s -> twoStateCookies(s, start().cookie, s.cookie) },
             "another iss" to { s -> callback(answered(s, issuer = "${provider.issuer}/"), s.cookie) },
             "no iss" to { s -> callback("code=fake-code-1&state=${encode(s.state)}", s.cookie) },
             "no code" to { s -> callback("state=${encode(s.state)}&iss=${encode(provider.issuer)}", s.cookie) },
@@ -153,10 +166,7 @@ class SignInHttpTest : OidcHttpTest() {
                 callback(answered(s, issuer = provider.issuer), s.cookie)
             },
             "an ID token signed with another key" to { s ->
-                val forged = OidcFixtures.signed(idToken(s.nonce), key = OidcFixtures.otherKey.private)
-                provider.on(TOKEN) { exchange, _ ->
-                    answer(exchange, 200, mapOf("access_token" to "fake-access-token-0", "token_type" to "Bearer", "refresh_token" to "fake-refresh-token-0", "id_token" to forged))
-                }
+                answerIdToken(OidcFixtures.signed(idToken(s.nonce), key = OidcFixtures.otherKey.private))
                 callback(answered(s, issuer = provider.issuer), s.cookie)
             },
             "an email that isn't verified" to { s ->
@@ -180,7 +190,11 @@ class SignInHttpTest : OidcHttpTest() {
             val answer = call(started)
             assertFailed(answer)
             assertNull(value(answer, SESSION_COOKIE), what)
-            if (what in setOf("no state cookie", "another state", "another iss", "no iss", "no code", "a code that isn't a token", "an error from the provider", "a state cookie past its 10 minutes")) {
+            val swapsNothing = setOf(
+                "no state cookie", "another state", "no state", "two state cookies, this one first", "two state cookies, this one last",
+                "another iss", "no iss", "no code", "a code that isn't a token", "an error from the provider", "a state cookie past its 10 minutes",
+            )
+            if (what in swapsNothing) {
                 assertEquals(tokensBefore, provider.count(TOKEN), "$what: the code was swapped")
             }
         }
@@ -220,6 +234,32 @@ class SignInHttpTest : OidcHttpTest() {
         assertEquals(standard.size, warnings.size, warnings.toString())
         standard.zip(warnings).forEach { (error, line) -> assertTrue(line.endsWith("Sign-in failed: the provider sent back $error."), line) }
         assertEquals(0, provider.count(TOKEN))
+    }
+
+    @Test
+    fun `a callback whose signing keys the provider can't give fails to sign-in=failed, logged, never a 500`(output: CapturedOutput) {
+        val start = output.all.length
+        val started = start()
+        // Past the once-a-minute limit on fetching the keys again, for a kid the api doesn't know.
+        clock.now = clock.now.plus(Duration.ofMinutes(2))
+        answerIdToken(OidcFixtures.signed(idToken(started.nonce), header = OidcFixtures.HEADER + ("kid" to "fake-key-new")))
+        provider.on(KEYS) { exchange, _ -> answer(exchange, 503, null) }
+        assertFailed(callback(answered(started, issuer = provider.issuer), started.cookie))
+        assertEquals(1, provider.count(KEYS))
+        val warnings = OddRequests.warnings(output.all.substring(start))
+        assertEquals(1, warnings.size, warnings.toString())
+        assertTrue(warnings.single().endsWith("Sign-in failed: The provider answered 503 to the keys request."), warnings.toString())
+    }
+
+    @Test
+    fun `claims that would make a session cookie too long fail to sign-in=failed, logged`(output: CapturedOutput) {
+        val start = output.all.length
+        val started = start()
+        provider.idTokenClaims = idToken(started.nonce, mapOf("email" to "a".repeat(3000) + "@example.com"))
+        assertFailed(callback(answered(started, issuer = provider.issuer), started.cookie))
+        val warnings = OddRequests.warnings(output.all.substring(start))
+        assertEquals(1, warnings.size, warnings.toString())
+        assertTrue(warnings.single().endsWith("Sign-in failed: the session cookie would be too long."), warnings.toString())
     }
 
     @Test

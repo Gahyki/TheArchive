@@ -73,9 +73,23 @@ object Media {
 
     private fun segment(marker: Int, body: ByteArray) = concat(bytesOf(0xff, marker), u16(body.size + 2), body)
 
-    /** An 8x8 mid-grey baseline JPEG; with EXIF when given. Another width or height changes only the frame header. */
-    fun jpeg(dateTimeOriginal: String? = null, createDate: String? = null, orientation: Int? = null, width: Int = 8, height: Int = 8): ByteArray {
+    /**
+     * An 8x8 mid-grey baseline JPEG; with EXIF when given. Another width or height changes only the frame header.
+     * padBytes: at least that many bytes of full-size APP2 segments before the EXIF.
+     */
+    fun jpeg(
+        dateTimeOriginal: String? = null,
+        createDate: String? = null,
+        orientation: Int? = null,
+        width: Int = 8,
+        height: Int = 8,
+        padBytes: Int = 0,
+    ): ByteArray {
         val parts = mutableListOf(bytesOf(0xff, 0xd8))
+        if (padBytes > 0) {
+            val pad = segment(0xe2, ByteArray(0xffff - 2))
+            repeat((padBytes + pad.size - 1) / pad.size) { parts += pad }
+        }
         if (dateTimeOriginal != null || createDate != null || orientation != null) {
             parts += segment(0xe1, concat(latin1("Exif\u0000\u0000"), exifTiff(dateTimeOriginal, createDate, orientation)))
         }
@@ -281,6 +295,8 @@ object Media {
         moovLast: Boolean = false,
         mdatBytes: Int = 64,
         noMoov: Boolean = false,
+        /** No ftyp: an old QuickTime file that starts with its moov, or with moovLast its mdat. */
+        noFtyp: Boolean = false,
     ): ByteArray {
         val ftyp = box(
             "ftyp",
@@ -294,6 +310,7 @@ object Media {
         val mdat = box("mdat", ByteArray(mdatBytes) { 0x5a })
         return when {
             noMoov -> concat(ftyp, mdat)
+            noFtyp -> if (moovLast) concat(mdat, moov) else concat(moov, mdat)
             moovLast -> concat(ftyp, mdat, moov)
             else -> concat(ftyp, moov, mdat)
         }

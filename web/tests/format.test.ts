@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { capturedOnLabel, formatAgo, formatDate, formatPartialDateLong, secondsSince } from "../src/lib/format.js";
+import { capturedOnLabel, formatAgo, formatDate, formatDateTime, formatPartialDateLong, secondsSince } from "../src/lib/format.js";
 
 test("ages read as just now, then seconds, minutes, hours and days", () => {
   assert.equal(formatAgo(0), "just now");
@@ -39,6 +39,13 @@ test("an upload's day reads like a full date taken", () => {
     );
   }
   assert.equal(formatDate("2026-12-18T09:30:00.000Z", "en-US", "UTC"), "December 18, 2026");
+});
+
+test("an upload's time reads as the day and the time of day, in the given zone", () => {
+  // \s: ICU versions differ on the space before AM (a plain or a narrow no-break one).
+  assert.match(formatDateTime("2026-03-01T09:30:00.000Z", "en-US", "UTC"), /^Mar 1, 2026, 9:30\sAM$/u);
+  assert.match(formatDateTime("2026-03-01T09:30:00.000Z", "en-GB", "UTC"), /^1 Mar 2026, 09:30$/u);
+  assert.match(formatDateTime("2026-03-01T09:30:00.000Z", "en-GB", "Asia/Tokyo"), /^1 Mar 2026, 18:30$/u);
 });
 
 test("photos and videos are taken; PDFs and audio are made", () => {

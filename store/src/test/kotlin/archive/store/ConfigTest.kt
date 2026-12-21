@@ -4,6 +4,7 @@ import archive.store.config.Env
 import archive.store.config.StoreConfig
 import archive.store.contract.StoreLimits
 import archive.store.testing.TestStore
+import archive.store.testing.group
 import tools.jackson.databind.JsonNode
 import java.nio.file.Files
 import kotlin.test.Test
@@ -87,16 +88,16 @@ class ConfigTest {
                 assertEquals(expected(case.path("expected")), read(), case.toString())
             }
         }
-        for (case in cases.path("bindHost")) {
+        for (case in cases.group("bindHost")) {
             check(case, { it.asString() }) { Env.bindHost(value(case)) }
         }
-        for (case in cases.path("port")) {
+        for (case in cases.group("port")) {
             check(case, { it.asInt() }) { Env.port(value(case), "X_PORT", case.path("fallback").asInt()) }
         }
-        for (case in cases.path("long")) {
+        for (case in cases.group("long")) {
             check(case, { it.asLong() }) { Env.long(value(case), "X_BYTES", case.path("fallback").asLong(), case.path("minimum").asLong()) }
         }
-        for (case in cases.path("origins")) {
+        for (case in cases.group("origins")) {
             check(case, { node -> node.toList().map { it.asString() } }) { Env.origins(value(case), "X_ORIGINS", case.path("fallback").toList().map { it.asString() }) }
         }
     }

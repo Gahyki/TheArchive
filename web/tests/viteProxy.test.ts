@@ -124,6 +124,19 @@ describe("Vite's /api proxy keeps the client's Host and marks other machines (de
     }
   });
 
+  test("IPv6 and IPv4-mapped peers: this machine's go unmarked, another machine's are marked", async () => {
+    for (const { name, port } of servers) {
+      for (const peer of ["::1", "::ffff:127.0.0.1"]) {
+        assert.equal((await send(port, "GET", "/api/me", { host: `127.0.0.1:${port}` }, peer)).status, 200, `${name} ${peer}`);
+        assert.equal(last()["x-forwarded-for"], undefined, `${name} ${peer}`);
+      }
+      for (const peer of [`::ffff:${LAN_PEER}`, "2001:db8::50"]) {
+        await send(port, "GET", "/api/me", { host: `127.0.0.1:${port}` }, peer);
+        assert.equal(last()["x-forwarded-for"], peer, `${name} ${peer}`);
+      }
+    }
+  });
+
   test("the Host the client sent is passed on, so the api's Host check still applies", async () => {
     for (const { name, port } of servers) {
       await send(port, "GET", "/api/me", { host: `${LAN_PEER}:${port}` });

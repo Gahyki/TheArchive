@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { Asset, AssetListResponse } from "../../web/src/contract/assets.ts";
-import { expect, fileRows, fixture, newFolder, select, test, uniqueName, upload } from "./support.ts";
+import { checked, expect, fileRows, fixture, newFolder, select, test, uniqueName, upload } from "./support.ts";
 
 async function tag(page: Page, name: string, date: { year: string; month?: string; day?: string }, people: string[] = []) {
   const details = await select(page, name);
@@ -31,7 +31,7 @@ test("tags set the order: newest date taken first, a year alone after that year'
 }) => {
   test.slow();
   const png = await fixture("pixels.png", "image/png");
-  await newFolder(page, uniqueName("Order"));
+  const folderId = await newFolder(page, uniqueName("Order"));
   // Uploaded in this order, so the untagged ones sort newest upload first.
   await upload(page, [
     { ...png, name: "a first upload.png" },
@@ -59,8 +59,7 @@ test("tags set the order: newest date taken first, a year alone after that year'
   await expect.poll(() => names(page)).toEqual(expected);
 
   // The api answers in the same order, and the two spellings of Ana are one person.
-  const folderId = new URL(page.url()).searchParams.get("folder");
-  const listing = AssetListResponse.parse(await (await page.request.get(`/api/folders/${folderId}/assets`)).json());
+  const listing = AssetListResponse.parse(await (await checked(page.request.get(`/api/folders/${folderId}/assets`), "the listing")).json());
   expect(listing.assets.map((asset) => asset.name)).toEqual(expected);
   const d = Asset.parse(listing.assets[0]);
   const f = Asset.parse(listing.assets[1]);

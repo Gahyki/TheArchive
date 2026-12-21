@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Asset } from "../src/contract/assets.js";
 import type { CreateUploadRequest } from "../src/contract/uploads.js";
-import { RequestError } from "../src/lib/requestError.js";
+import { errorFromBody, RequestError } from "../src/lib/requestError.js";
 import {
   backoffMs,
   prepareUpload,
   runUpload,
   UploadFailedError,
+  type UploadPhase,
   type UploadTransport,
 } from "../src/upload/engine.js";
 import { asset, grantResponse, publicRoot, uuid } from "./fixtures.js";
@@ -23,6 +24,8 @@ type StoreOptions = {
   /** Every chunk gets this fault once chunkFaults runs out. */
   thenFault?: Fault;
   completeFaults?: number;
+  /** Each HEAD fails with the next status, as a bodyless answer would, until none are left. */
+  offsetFaults?: number[];
   grantExpiresAt?: string;
   renewError?: RequestError;
 };
@@ -32,6 +35,7 @@ const CALL_LIMIT = 200;
 
 function fakeStore(options: StoreOptions = {}) {
   const chunkFaults = [...(options.chunkFaults ?? [])];
+  const offsetFaults = [...(options.offsetFaults ?? [])];
   let completeFaults = options.completeFaults ?? 0;
   const uploadId = uuid();
   const received: number[] = [];
@@ -71,6 +75,11 @@ function fakeStore(options: StoreOptions = {}) {
       calls.push("cancel");
     },
     offset: async () => {
+      const status = offsetFaults.shift();
+      if (status !== undefined) {
+        calls.push(`head (${status})`);
+        throw errorFromBody("store", status, "");
+      }
       calls.push(`head ${received.length}`);
       return received.length;
     },
@@ -219,6 +228,35 @@ test("a PC that stays off fails after a few tries, keeps the upload, and Retry c
   assert.deepEqual(store.calls.slice(-5), ["renew", "head 4", "chunk 4+4 grant-2", "chunk 8+2 grant-2", "complete"]);
 });
 
+test("a HEAD whose grant was refused renews and asks again; a 502 on HEAD waits and keeps the upload", async () => {
+  const refused = fakeStore({ chunkFaults: ["ok", "lost"], offsetFaults: [401] });
+  const renewed = run(refused.transport);
+  assert.equal(await renewed.result, refused.done);
+  assert.deepEqual(refused.received, bytes);
+  assert.deepEqual(refused.calls.slice(1), [
+    "chunk 0+4 grant-1",
+    "chunk 4+4 grant-1",
+    "head (401)",
+    "renew",
+    "head 8",
+    "chunk 8+2 grant-2",
+    "complete",
+  ]);
+  assert.deepEqual(renewed.sleeps, [1000]);
+
+  const off = fakeStore({ chunkFaults: ["ok", "lost"], offsetFaults: [502, 502] });
+  const waited = run(off.transport, { attempts: 3 });
+  await assert.rejects(waited.result, (error: unknown) => {
+    assert.ok(error instanceof UploadFailedError);
+    assert.match(error.message, /PC can't be reached/);
+    assert.ok(error.resume);
+    return true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(waited.sleeps, [1000, 2000]);
+  assert.deepEqual(off.calls.slice(1), ["chunk 0+4 grant-1", "chunk 4+4 grant-1", "head (502)", "head (502)"]);
+});
+
 test("completing is tried again while the PC doesn't answer", async () => {
   const store = fakeStore({ completeFaults: 2 });
   const { result, sleeps } = run(store.transport);
@@ -239,6 +277,38 @@ test("cancelling stops at once and releases the upload on both sides", async () 
   await assert.rejects(run(store.transport, { signal: controller.signal }).result, { name: "AbortError" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(store.calls, ["create photo.jpg 10 image/jpeg", "chunk 0+4 grant-1", "abort", "cancel"]);
+});
+
+test("cancelling while it waits to send again or to complete again stops at once and releases the upload", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits: [UploadPhase, StoreOptions, string, string[]][] = [
+    ["sending", { chunkFaults: ["network"] }, "chunk 0+4 grant-1", ["abort", "cancel"]],
+    ["finishing", { completeFaults: 1 }, "complete", ["cancel", "abort"]],
+  ];
+  for (const [phase, options, last, released] of waits) {
+    const store = fakeStore(options);
+    const controller = new AbortController();
+    let reached = () => {};
+    const inPhase = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    // The engine's own wait, on a clock that never moves: only the cancel can end it.
+    const { result } = run(store.transport, {
+      signal: controller.signal,
+      sleep: undefined,
+      onPhase: (now) => {
+        if (now === phase) {
+          reached();
+        }
+      },
+    });
+    await inPhase;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(store.calls.at(-1), last, phase);
+    controller.abort();
+    await assert.rejects(Promise.race([result, new Promise((resolve) => setImmediate(resolve))]), { name: "AbortError" }, phase);
+    assert.deepEqual(store.calls.slice(-3), [last, ...released], phase);
+  }
 });
 
 test("cancelling while a Retry starts releases the upload it was carrying on", async () => {
@@ -300,6 +370,48 @@ test("cancelling while finishing gives the file when the api has filed it, and c
       assert.deepEqual(store.calls.slice(-3), ["complete", "cancel", "abort"]);
     }
   }
+});
+
+test("cancelling once the api filed it, when complete then fails, says why and keeps nothing", async () => {
+  const store = fakeStore();
+  const controller = new AbortController();
+  let completes = 0;
+  store.transport.complete = async () => {
+    completes += 1;
+    store.calls.push("complete");
+    if (completes === 1) {
+      controller.abort();
+      throw new DOMException("Cancelled.", "AbortError");
+    }
+    throw new RequestError("api", 503, "store_unavailable", "Off.");
+  };
+  store.transport.cancel = async () => {
+    store.calls.push("cancel");
+    throw new RequestError("api", 409, "conflict", "This upload is finished. Delete the file instead.");
+  };
+  await assert.rejects(run(store.transport, { signal: controller.signal }).result, (error: unknown) => {
+    assert.ok(error instanceof UploadFailedError);
+    assert.equal(error.message, "This upload is finished. Delete the file instead.");
+    assert.equal(error.resume, null);
+    return true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(store.calls.slice(-3), ["complete", "cancel", "complete"]);
+});
+
+test("a renew during sending that the api dropped releases the upload", async () => {
+  const store = fakeStore({
+    grantExpiresAt: "2026-02-01T10:01:00.000Z",
+    renewError: new RequestError("api", 404, "not_found", "No such upload."),
+  });
+  await assert.rejects(run(store.transport).result, (error: unknown) => {
+    assert.ok(error instanceof UploadFailedError);
+    assert.equal(error.message, "No such upload.");
+    assert.equal(error.resume, null);
+    return true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(store.calls.slice(1), ["renew", "abort", "cancel"]);
 });
 
 test("files Archive doesn't take are refused before the api is asked", async () => {

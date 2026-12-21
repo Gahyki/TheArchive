@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { MAX_PEOPLE_PER_ASSET, MAX_PERSON_NAME_LENGTH } from "../web/src/contract/people.ts";
 import { expect, test } from "./fixtures.ts";
 
 async function editTags(page: Page, name: string) {
@@ -79,6 +80,29 @@ test("a date that hasn't happened yet is refused at its field, before anything i
   await expect(year).toBeFocused();
   await expect(year).toHaveAttribute("aria-invalid", "true");
   expect(archive.count(/^api PUT /)).toBe(0);
+});
+
+test("a future date read from the file is kept when only people change; a changed future date is still refused", async ({ page, archive }) => {
+  // A camera's wrong clock: the file says a day that hasn't come yet.
+  const year = new Date().getUTCFullYear() + 3;
+  archive.asset("IMG_9999.JPG", { capturedOn: { year, month: 1, day: 2 }, capturedOnSource: "file" });
+  await page.goto("/");
+  const form = await editTags(page, "IMG_9999.JPG");
+  await form.getByRole("combobox", { name: "People" }).fill("Ana");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form).toHaveCount(0);
+  expect(archive.bodies.find((entry) => entry.route === "setTags")?.body).toEqual({
+    capturedOn: { year, month: 1, day: 2 },
+    people: ["Ana"],
+  });
+
+  await page.getByRole("complementary", { name: "IMG_9999.JPG" }).getByRole("button", { name: "Edit tags" }).click();
+  await expect(form.getByText(/Filled in from the file\./)).toBeVisible();
+  await form.getByLabel("Day").selectOption("3");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form.getByRole("alert")).toHaveText("That date hasn't happened yet.");
+  await expect(form.getByLabel("Year")).toHaveAttribute("aria-invalid", "true");
+  expect(archive.count(/^api PUT /)).toBe(1);
 });
 
 test("a date from the file can be cleared, and people removed", async ({ page, archive }) => {
@@ -258,4 +282,99 @@ test("suggestions still close with Escape and Tab, and keys choose from them", a
   await people.press("Enter");
   await expect(form.getByRole("list", { name: "People tagged" })).toHaveText("Anton×");
   await expect(list).toBeHidden();
+});
+
+test("a suggestion picked by pointer is added; the list closes and the typed text goes", async ({ page, archive, isMobile }) => {
+  archive.asset("tagged.jpg", { people: [archive.person("Ana"), archive.person("Anton")] });
+  archive.asset("plain.jpg", { uploadedAt: "2026-01-01T00:00:00.000Z" });
+  await page.goto("/");
+  const form = await editTags(page, "plain.jpg");
+  const people = form.getByRole("combobox", { name: "People" });
+  const list = form.getByRole("listbox", { name: "Suggested people" });
+  await people.fill("ant");
+  await expect(list.getByRole("option")).toHaveText(["Anton"]);
+  const anton = list.getByRole("option", { name: "Anton" });
+  if (isMobile) {
+    await anton.tap();
+  } else {
+    await anton.click();
+  }
+  await expect(form.getByRole("list", { name: "People tagged" })).toHaveText("Anton×");
+  await expect(people).toHaveValue("");
+  await expect(list).toBeHidden();
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form).toHaveCount(0);
+  expect(archive.bodies.find((entry) => entry.route === "setTags")?.body).toEqual({ capturedOn: null, people: ["Anton"] });
+});
+
+test("a name that can't be added says why at the field, and Save sends nothing until it's fixed", async ({ page, archive }) => {
+  archive.asset("photo.jpg");
+  await page.goto("/");
+  const form = await editTags(page, "photo.jpg");
+  const people = form.getByRole("combobox", { name: "People" });
+  const tooLong = `Use at most ${MAX_PERSON_NAME_LENGTH} characters.`;
+  await people.fill(`${"A".repeat(MAX_PERSON_NAME_LENGTH)}b`);
+  await people.press("Enter");
+  await expect(form.getByRole("alert")).toHaveText(tooLong);
+  await expect(people).toHaveAttribute("aria-invalid", "true");
+  await expect(people).toHaveAccessibleDescription(/Use at most/);
+  await expect(form.getByRole("list", { name: "People tagged" })).toHaveCount(0);
+
+  // A change clears the message; Save brings it back for a name still too long.
+  await people.fill(`${"A".repeat(MAX_PERSON_NAME_LENGTH)}bc`);
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form.getByRole("alert")).toHaveText(tooLong);
+  await expect(people).toHaveAttribute("aria-invalid", "true");
+  await expect(form).toBeVisible();
+  expect(archive.count(/^api PUT /)).toBe(0);
+
+  await people.fill("Ana");
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await expect(people).not.toHaveAttribute("aria-invalid");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form).toHaveCount(0);
+  expect(archive.bodies.find((entry) => entry.route === "setTags")?.body).toEqual({ capturedOn: null, people: ["Ana"] });
+});
+
+test("one person past the limit is refused at the field, and Save sends nothing", async ({ page, archive }) => {
+  const names = Array.from({ length: MAX_PEOPLE_PER_ASSET }, (_, index) => `Person ${index + 1}`);
+  archive.asset("crowd.jpg", { people: names.map((name) => archive.person(name)) });
+  await page.goto("/");
+  const form = await editTags(page, "crowd.jpg");
+  const people = form.getByRole("combobox", { name: "People" });
+  await people.fill("Zed");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form.getByRole("alert")).toHaveText(`Add at most ${MAX_PEOPLE_PER_ASSET} people.`);
+  await expect(people).toHaveAttribute("aria-invalid", "true");
+  await expect(form).toBeVisible();
+  expect(archive.count(/^api PUT /)).toBe(0);
+});
+
+test("a comma or semicolon adds the name before it", async ({ page, archive }) => {
+  archive.asset("tagged.jpg", { people: ["Ana", "Anabel", "Anton"].map((name) => archive.person(name)) });
+  archive.asset("plain.jpg", { uploadedAt: "2026-01-01T00:00:00.000Z" });
+  await page.goto("/");
+  const form = await editTags(page, "plain.jpg");
+  const people = form.getByRole("combobox", { name: "People" });
+  await people.pressSequentially("Ana,");
+  await people.pressSequentially("Bo;");
+  const tagged = form.getByRole("list", { name: "People tagged" });
+  await expect(tagged).toHaveText("Ana×Bo×");
+  await expect(people).toHaveValue("");
+
+  // Ana is tagged already, so she isn't suggested; ArrowUp on a fresh list goes to its last option.
+  const list = form.getByRole("listbox", { name: "Suggested people" });
+  await people.fill("an");
+  await expect(list.getByRole("option")).toHaveText(["Anabel", "Anton"]);
+  await people.press("ArrowUp");
+  await expect(list.getByRole("option", { name: "Anton" })).toHaveAttribute("aria-selected", "true");
+  await people.press("Enter");
+  await expect(tagged).toHaveText("Ana×Bo×Anton×");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await expect(form).toHaveCount(0);
+  expect(archive.bodies.find((entry) => entry.route === "setTags")?.body).toEqual({
+    capturedOn: null,
+    people: ["Ana", "Bo", "Anton"],
+  });
 });

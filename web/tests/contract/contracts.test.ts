@@ -5,7 +5,9 @@ import { CreateFolderRequest, UpdateFolderRequest } from "../../src/contract/fol
 import { DisplayName } from "../../src/contract/common.js";
 import { routeParams, routePath } from "../../src/contract/routes.js";
 import { renditionUrl, storeRoutes, storeUrl } from "../../src/contract/storeRoutes.js";
-import { SetTagsRequest } from "../../src/contract/assets.js";
+import { SetTagsRequest, ViewGrantResponse } from "../../src/contract/assets.js";
+import { UploadGrantResponse } from "../../src/contract/uploads.js";
+import { BLOB_ID, grantResponse, uuid } from "../fixtures.js";
 
 test("route tables: one route per method and path, all api routes under /api/", () => {
   const apiKeys = Object.values(apiRoutes).map((route) => `${route.method} ${route.path}`);
@@ -74,4 +76,20 @@ test("tag requests: a partial date or null, up to 50 people", () => {
   assert.equal(SetTagsRequest.safeParse({ capturedOn: { year: 2010, day: 3 }, people: [] }).success, false);
   assert.equal(SetTagsRequest.safeParse({ capturedOn: null, people: Array(51).fill("A") }).success, false);
   assert.equal(SetTagsRequest.safeParse({ people: [] }).success, false);
+});
+
+test("grants name the store by an http or https URL only, and upload chunks are at most 64 MiB", () => {
+  const view = (storeUrl: string) =>
+    ViewGrantResponse.safeParse({ assetId: uuid(), blobId: BLOB_ID, storeUrl, grant: "view-grant", expiresAt: "2026-02-01T11:00:00.000Z" });
+  const upload = (extra: Partial<UploadGrantResponse>) => UploadGrantResponse.safeParse(grantResponse(uuid(), 10, extra));
+  for (const storeUrl of ["https://store.example.com/base", "http://127.0.0.1:4302"]) {
+    assert.ok(view(storeUrl).success, storeUrl);
+    assert.ok(upload({ storeUrl }).success, storeUrl);
+  }
+  for (const storeUrl of ["javascript:alert(1)", "ftp://store.example.com", "data:text/html,x", "httpx://store.example.com"]) {
+    assert.equal(view(storeUrl).success, false, storeUrl);
+    assert.equal(upload({ storeUrl }).success, false, storeUrl);
+  }
+  assert.ok(upload({ chunkBytes: 64 * 1024 ** 2 }).success);
+  assert.equal(upload({ chunkBytes: 64 * 1024 ** 2 + 1 }).success, false);
 });

@@ -54,6 +54,8 @@ const e2eServers = [
       ARCHIVE_STORE_QUOTA_BYTES: String(E2E_QUOTA_BYTES),
       // ARCHIVE_STORE_DATA_DIR comes from scripts/ui.sh: a fresh dir whose name is the leak marker.
     },
+    // Into the run's log, so a failure's cause shows there.
+    stdout: "pipe" as const,
     reuseExistingServer: false,
     timeout: 60_000,
   },
@@ -68,6 +70,7 @@ const e2eServers = [
       ARCHIVE_GRANT_PUBLIC_KEY: "",
       ARCHIVE_STORE_DATA_DIR: "",
     },
+    stdout: "pipe" as const,
     reuseExistingServer: false,
     timeout: 90_000,
   },
@@ -83,7 +86,8 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  reporter: "list",
+  // Under CI also a JUnit report, which CI keeps from a failed run.
+  reporter: process.env.CI ? [["list"], ["junit", { outputFile: "test-results/junit.xml" }]] : "list",
   use: {
     baseURL: webUrl,
     trace: "retain-on-failure",

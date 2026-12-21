@@ -51,6 +51,33 @@ test("no header names an origin: only 'self', 'none' and data: are sources", () 
   }
 });
 
+/** A CSP's directives in order, each name to its sources. */
+function directives(headers: Record<string, string>): [string, string][] {
+  return (headers["Content-Security-Policy"] ?? "").split(";").map((directive) => {
+    const [name = "", ...sources] = directive.trim().split(/\s+/);
+    return [name, sources.join(" ")];
+  });
+}
+
+test("with a store, its origin is a source for images, media and fetches only; an https store also upgrades insecure requests", () => {
+  const none = webSecurityHeaders(null);
+  for (const [storeUrl, origin, upgrade] of [
+    ["http://127.0.0.1:4302/base?x=1", "http://127.0.0.1:4302", false],
+    ["https://store.example.com/base", "https://store.example.com", true],
+  ] as const) {
+    const headers = webSecurityHeaders(storeUrl);
+    const expected = new Map(directives(none));
+    expected.set("img-src", `'self' data: ${origin}`);
+    expected.set("media-src", `'self' ${origin}`);
+    expected.set("connect-src", `'self' ${origin}`);
+    if (upgrade) {
+      expected.set("upgrade-insecure-requests", "");
+    }
+    assert.deepEqual(directives(headers), [...expected], storeUrl);
+    assert.deepEqual({ ...headers, "Content-Security-Policy": "" }, { ...none, "Content-Security-Policy": "" }, storeUrl);
+  }
+});
+
 test("/api and /api/(.*) go to the api before the web's catch-all, and the web has no fallback page", () => {
   assert.deepEqual(Object.keys(config).sort(), ["$schema", "git", "rewrites", "services"]);
   assert.deepEqual(config.rewrites, [

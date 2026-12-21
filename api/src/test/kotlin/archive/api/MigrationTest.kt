@@ -67,6 +67,11 @@ class MigrationTest {
     }
 
     @Test
+    fun `a migration a database has run is never edited, and every migration is pinned`() {
+        assertEquals(APPLIED, flyway().info().all().associate { it.script to it.checksum })
+    }
+
+    @Test
     fun `the first migration is V1 and is recorded`() {
         val versions = sql { connection ->
             connection.createStatement().executeQuery("select version from flyway_schema_history where success order by installed_rank").use { rows ->
@@ -155,5 +160,13 @@ class MigrationTest {
         execute("insert into folders (id, parent_id, name, visibility, owner_sub) values (?, ?, 'Full', 'public', 'x')", id, Folders.PUBLIC_ROOT_ID)
         insertAsset("folder_id" to id)
         assertFailsWith<SQLException> { execute("delete from folders where id = ?", id) }
+    }
+
+    private companion object {
+        /** Flyway's checksum of each migration: one a database has run is never edited, so a change is a new V<n>, pinned here. */
+        val APPLIED = mapOf(
+            "V1__initial.sql" to -2044250074,
+            "V2__shared_visibility.sql" to -794629690,
+        )
     }
 }

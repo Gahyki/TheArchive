@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. Each push to main has a group of its own:
+# in a shared one a run waits for the one before, and a newer push cancels a waiting run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   leaks:
     runs-on: ubuntu-24.04
@@ -19,12 +25,11 @@ jobs:
           persist-credentials: false
       - name: Leak guard
         run: bash scripts/check-no-leaks.sh .
-      - name: Leak guard tests
-        run: bash scripts/check-no-leaks.test.sh
-      - name: Dev script helper tests
-        run: bash scripts/dev-lib.test.sh
-      - name: Built app path check tests
-        run: bash scripts/check-web-build.test.sh
+      - name: Every script parses
+        run: rc=0; for f in scripts/*.sh; do bash -n "$f" || rc=1; done; exit $rc
+      # Every scripts/*.test.sh, so a new one runs with no change here, and each runs when one before failed.
+      - name: Shell tests
+        run: rc=0; for t in scripts/*.test.sh; do echo "== $t"; bash "$t" || rc=1; done; exit $rc
 
   kotlin:
     runs-on: ubuntu-24.04
@@ -79,6 +84,16 @@ jobs:
       # swapped artifact fails here. Database tests fail rather than skip when the URL is missing.
       - name: Build and test
         run: ./gradlew --no-daemon build
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kotlin-test-reports
+          path: |
+            */build/reports/tests/test/
+            */build/test-results/test/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   web:
     runs-on: ubuntu-24.04
@@ -107,6 +122,15 @@ jobs:
         env:
           CI: "1"
         run: npm run test:ui
+      # The mock's answers only: traces, and the JUnit report playwright.config.ts writes under CI.
+      - name: UI test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The real web, Kotlin api and store and Postgres, all on the runner's loopback. scripts/ui.sh
   # starts a throwaway Postgres (docker), builds the jars, makes grant keys and the store's
@@ -145,11 +169,24 @@ jobs:
       - name: End-to-end tests
         shell: bash
         run: ARCHIVE_E2E=only bash scripts/ui.sh . ci 8600 8650 | tee "$RUNNER_TEMP/ui.out"
+      # The logs and the JUnit report, not the traces: an artifact here is public, and a trace holds each answer whole.
       - name: Logs
         if: failure()
         run: |
           logs=$(sed -n 's/^logs=//p' "$RUNNER_TEMP/ui.out")
-          [ -n "$logs" ] && tail -n 200 "$logs"/*.log
+          [ -n "$logs" ] || exit 1
+          mkdir -p "$RUNNER_TEMP/e2e-artifacts"
+          cp "$logs"/*.log "$RUNNER_TEMP/e2e-artifacts/"
+          if [ -f "$logs/e2e-results/junit.xml" ]; then cp "$logs/e2e-results/junit.xml" "$RUNNER_TEMP/e2e-artifacts/"; fi
+          tail -n 200 "$logs"/*.log
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-logs
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore
+          retention-days: 7
 
   # On GraalVM: the sha256 pins, the same end-to-end tests with the api as its native image, then the api's Dockerfile.
   native:
@@ -193,10 +230,23 @@ jobs:
       - name: End-to-end tests on the native api
         shell: bash
         run: ARCHIVE_E2E=only ARCHIVE_E2E_NATIVE=1 bash scripts/ui.sh . native 8600 8650 | tee "$RUNNER_TEMP/ui.out"
+      # The logs and the JUnit report, not the traces: an artifact here is public, and a trace holds each answer whole.
       - name: Logs
         if: failure()
         run: |
           logs=$(sed -n 's/^logs=//p' "$RUNNER_TEMP/ui.out")
-          [ -n "$logs" ] && tail -n 200 "$logs"/*.log
+          [ -n "$logs" ] || exit 1
+          mkdir -p "$RUNNER_TEMP/e2e-artifacts"
+          cp "$logs"/*.log "$RUNNER_TEMP/e2e-artifacts/"
+          if [ -f "$logs/e2e-results/junit.xml" ]; then cp "$logs/e2e-results/junit.xml" "$RUNNER_TEMP/e2e-artifacts/"; fi
+          tail -n 200 "$logs"/*.log
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-logs
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore
+          retention-days: 7
       - name: The api's image starts, answers health and refuses sign-in
         run: bash scripts/api-image.sh ci 8630

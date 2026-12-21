@@ -4,6 +4,7 @@ import java.io.File
 import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** What the image Vercel builds from api/Dockerfile relies on, which only that build would show. */
@@ -32,6 +33,42 @@ class NativeImageBuildTest {
             code(stages[1]),
         )
     }
+
+    @Test
+    fun `both stages come from images pinned by digest`() {
+        assertEquals(2, stages.size)
+        for (stage in stages) {
+            val from = stage.lines().first()
+            assertTrue(Regex("^[^\\s@]+@sha256:[0-9a-f]{64}(?: AS \\w+)?$").matches(from), from)
+        }
+    }
+
+
+    @Test
+    fun `the build context is only what the Dockerfile copies, never an env file, a key or build output`() {
+        val rules = File("../.dockerignore").readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+        assertEquals("*", rules.first())
+        val allowed = rules.filter { it.startsWith("!") }.map { it.removePrefix("!").removeSuffix("/") }
+        val copied = stages[0].lines()
+            .filter { it.startsWith("COPY ") && !it.startsWith("COPY --") }
+            .flatMap { it.removePrefix("COPY ").split(" ").dropLast(1) }
+        assertEquals(allowed.toSet(), copied.filter { source -> allowed.none { source.startsWith("$it/") } }.toSet())
+        // A later rule wins, so each of these comes after the last one that lets a folder back in.
+        val lastAllowed = rules.indexOfLast { it.startsWith("!") }
+        for (rule in listOf("**/.env", "**/.env.*", "**/*.pem", "**/build/", "**/.kotlin/")) {
+            assertTrue(rules.indexOf(rule) > lastAllowed, rule)
+        }
+    }
+
+
+    @Test
+    fun `the key script never ships in the api`() {
+        // grant's main classes do; its keys source set, which scripts/grant-keys.sh runs, doesn't.
+        Class.forName("archive.grant.GrantKeys")
+        assertFailsWith<ClassNotFoundException> { Class.forName("archive.grant.GrantKeyFileKt") }
+        assertFailsWith<ClassNotFoundException> { Class.forName("archive.grant.GrantKeyFile") }
+    }
+
 
     @Test
     fun `the build stage runs under a UTF-8 locale and downloads from Gradle's own files and every project's build file, before the sources come, so a source change keeps that layer`() {

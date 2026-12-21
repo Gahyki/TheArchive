@@ -1,7 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { type BrowserContext, expect, type Locator, type Page, type Response, test as base } from "@playwright/test";
+import {
+  type APIRequestContext,
+  type APIResponse,
+  type BrowserContext,
+  expect,
+  type Locator,
+  type Page,
+  type Response,
+  test as base,
+} from "@playwright/test";
+import { AssetListResponse, ViewGrantResponse } from "../../web/src/contract/assets.ts";
 import { storeControlUrl, webUrl } from "../ports.ts";
 
 export type PickedFile = { name: string; mimeType: string; buffer: Buffer };
@@ -26,6 +36,40 @@ export function expectNoLeak(text: string, what: string): void {
   for (const needle of leakNeedles()) {
     expect(text.includes(needle), `${what} names the store's data dir`).toBe(false);
   }
+}
+
+/** What a caller sees of an answer it asked for itself. */
+export type Answer = Pick<APIResponse, "status" | "headers" | "body">;
+
+async function answerText(answer: Answer): Promise<string> {
+  const headers = Object.entries(answer.headers())
+    .map(([name, value]) => `${name}: ${value}`)
+    .join("\n");
+  return `${answer.status()}\n${headers}\n${(await answer.body()).toString("latin1")}`;
+}
+
+/**
+ * Checks an answer the test asked for itself (page.request, request), which
+ * watched never sees, for the store's data dir: its status, headers and body.
+ * Gives the answer back.
+ */
+export async function checked<T extends Answer>(answer: T | Promise<T>, what: string): Promise<T> {
+  const got = await answer;
+  expectNoLeak(await answerText(got), what);
+  return got;
+}
+
+/** CI provides everything a spec skips without, so there a missing one fails the spec instead. */
+export function expectInCi(present: boolean, what: string): void {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    expect(present, `CI provides ${what}`).toBe(true);
+  }
+}
+
+/** Skips the test without what it needs; in CI fails it instead. */
+export function needs(present: boolean, what: string): void {
+  expectInCi(present, what);
+  test.skip(!present, `needs ${what}`);
 }
 
 async function responseText(response: Response): Promise<string> {
@@ -81,8 +125,8 @@ export function uniqueName(prefix: string): string {
   return `${prefix} ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** Makes a public folder in Public with the New folder button and opens it. */
-export async function newFolder(page: Page, name: string): Promise<void> {
+/** Makes a public folder in Public with the New folder button and opens it; gives back its id. */
+export async function newFolder(page: Page, name: string): Promise<string> {
   await page.goto("/");
   await page.getByRole("button", { name: "New folder" }).click();
   const dialog = page.getByRole("dialog", { name: "New folder in Public" });
@@ -91,6 +135,7 @@ export async function newFolder(page: Page, name: string): Promise<void> {
   await expect(dialog).toHaveCount(0);
   await fileList(page).getByRole("link", { name: new RegExp(escapeRegExp(name)) }).click();
   await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
+  return new URL(page.url()).searchParams.get("folder") ?? "";
 }
 
 export function escapeRegExp(text: string): string {
@@ -119,6 +164,15 @@ export async function select(page: Page, name: string): Promise<Locator> {
   return details;
 }
 
+/** Selects the file and presses View in its details. */
+export async function openViewer(page: Page, name: string): Promise<Locator> {
+  const details = await select(page, name);
+  await details.getByRole("button", { name: "View", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 export function detail(details: Locator, label: string): Locator {
   return details
     .locator("dl > div")
@@ -129,6 +183,14 @@ export function detail(details: Locator, label: string): Locator {
 /** State-changing api calls need the web's Origin, like the app's own. */
 export function apiHeaders(origin = webUrl): Record<string, string> {
   return { origin, "content-type": "application/json" };
+}
+
+/** The view grant the api gives the signed-in owner for the only file in the open folder. */
+export async function viewOfOnlyFile(request: APIRequestContext, folderId: string): Promise<ViewGrantResponse> {
+  const listing = AssetListResponse.parse(await (await checked(request.get(`/api/folders/${folderId}/assets`), "the listing")).json());
+  const assetId = listing.assets[0]?.id ?? "";
+  const view = await checked(request.post(`/api/assets/${assetId}/view`, { headers: apiHeaders() }), "the view grant");
+  return ViewGrantResponse.parse(await view.json());
 }
 
 export const storeControl = {
@@ -158,4 +220,11 @@ export function psql(sql: string): string | null {
     input: sql,
     encoding: "utf8",
   });
+}
+
+/** How many deletes of the blob the api still owes the store. */
+export function queuedDeletes(blobId: string): string {
+  const count = psql(`select count(*) from blob_deletions where blob_id = '${blobId}'`);
+  expect(count, "needs the run's Postgres container (scripts/ui.sh sets ARCHIVE_E2E_PG_CONTAINER)").not.toBeNull();
+  return count?.trim() ?? "";
 }

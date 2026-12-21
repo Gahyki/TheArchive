@@ -17,6 +17,7 @@ import org.springframework.boot.web.server.servlet.context.ServletWebServerAppli
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.test.context.TestPropertySource
 import org.springframework.web.filter.FormContentFilter
 import org.springframework.web.multipart.MultipartResolver
 import java.net.InetAddress
@@ -136,7 +137,23 @@ class AppHttpTest : ApiHttpTest() {
             TestAccounts.headers(TestAccounts.OWNER, origin = true),
             check = RequestCheck.INVALID,
         )
-        assertTrue(response.status >= 400, response.toString())
+        assertEquals(400, response.status, response.toString())
+        assertEquals("invalid_request", response.errorCode())
+    }
+
+    @Test
+    fun `a chunked JSON body past 64 KiB is a 413 with every header, and isn't logged`(output: CapturedOutput) {
+        // With no Content-Length, the limit shows only once the route's reading runs over.
+        val body = """{"parentId":"00000000-0000-4000-8000-000000000001","name":"${"bodymark".repeat(9_000)}"}"""
+        val head = "POST /api/folders HTTP/1.1\r\nHost: x\r\n${TestAccounts.HEADER}: ${TestAccounts.OWNER.sub}\r\n" +
+            "Origin: ${TestAccounts.WEB_ORIGIN}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        val answer = RawRequests.send(port, "$head${Integer.toHexString(body.length)}\r\n$body\r\n0\r\n\r\n")
+        assertEquals(413, answer.status, answer.toString())
+        assertEquals("""{"error":{"code":"payload_too_large","message":"The request body is too large."}}""", answer.body)
+        assertEquals(EVERY_ANSWER, answer.headers.filterKeys { it in EVERY_ANSWER })
+        for (logged in listOf("bodymark", "Unhandled api error")) {
+            assertFalse(logged in output.all, "the log holds $logged: ${output.all.takeLast(2000)}")
+        }
     }
 
     @Test
@@ -309,5 +326,25 @@ class AppHttpTest : ApiHttpTest() {
         assertEquals("", answer.body)
         assertEquals("GET, HEAD, POST, PUT, DELETE, OPTIONS", answer.headers["allow"])
         assertTrue(answer.headers.keys.all { it in setOf("allow", "content-length", "date", "connection") }, answer.headers.toString())
+    }
+}
+
+/**
+ * server.address names another address, and the listener still binds HOST.
+ * 127.0.0.2 is loopback too, so nothing listens off this machine if it won.
+ */
+@TestPropertySource(properties = ["server.address=127.0.0.2"])
+class ServerAddressHttpTest : ApiHttpTest() {
+    @Autowired
+    lateinit var context: ServletWebServerApplicationContext
+
+    @Autowired
+    lateinit var config: ApiConfig
+
+    @Test
+    fun `the listener binds HOST, whatever server address says`() {
+        val server = context.webServer as TomcatWebServer
+        assertEquals(InetAddress.getByName(config.host), server.tomcat.connector.getProperty("address"))
+        assertEquals(200, http.get("/api/health").status)
     }
 }

@@ -1,20 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createArchiveApi } from "../src/api/client.js";
-import { RequestError } from "../src/lib/requestError.js";
-import { asset, publicRoot, uuid } from "./fixtures.js";
-
-type Call = { url: string; init: RequestInit };
-
-function fakeFetch(respond: (call: Call) => Response | Promise<Response>) {
-  const calls: Call[] = [];
-  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const call = { url: String(input), init: init ?? {} };
-    calls.push(call);
-    return respond(call);
-  }) as typeof fetch;
-  return { fetcher, calls };
-}
+import { describeError, RequestError } from "../src/lib/requestError.js";
+import { asset, fakeFetch, publicRoot, uuid } from "./fixtures.js";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -89,6 +77,34 @@ test("errors carry the api's code; no answer is a network error", async () => {
     }) as typeof fetch,
   });
   await assert.rejects(offline.status(), (error: unknown) => error instanceof RequestError && error.code === "network");
+});
+
+test("an answer that isn't JSON is a bad answer; an abort while reading it stays an abort", async () => {
+  const page = createArchiveApi({
+    fetch: fakeFetch(
+      () => new Response("<!doctype html><title>Sign in</title>", { status: 200, headers: { "Content-Type": "text/html" } }),
+    ).fetcher,
+  });
+  await assert.rejects(page.listFolders(), (error: unknown) => {
+    assert.ok(error instanceof RequestError);
+    assert.equal(error.source, "api");
+    assert.equal(error.status, 200);
+    assert.equal(error.code, "bad_response");
+    assert.equal(error.message, "The answer wasn't JSON.");
+    assert.doesNotMatch(describeError(error), /<|JSON/);
+    return true;
+  });
+  const cut = createArchiveApi({
+    fetch: fakeFetch(
+      () =>
+        new Response(new ReadableStream({ pull: (controller) => controller.error(new DOMException("Aborted.", "AbortError")) }), {
+          status: 200,
+        }),
+    ).fetcher,
+  });
+  await assert.rejects(cut.listFolders(new AbortController().signal), (error: unknown) => {
+    return error instanceof DOMException && error.name === "AbortError";
+  });
 });
 
 test("sign-out is a POST with no body to the api's sign-out route; its 204 gives nothing back", async () => {

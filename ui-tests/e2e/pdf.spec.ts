@@ -1,20 +1,11 @@
-import type { Page } from "@playwright/test";
 import { storeUrl } from "../ports.ts";
-import { expect, fixture, newFolder, select, test, uniqueName, upload } from "./support.ts";
+import { checked, expect, expectInCi, fixture, newFolder, openViewer, test, uniqueName, upload } from "./support.ts";
 
 // A PDF from the store: served as a PDF under the store's sandbox CSP, never as a page, and shown by the
 // browser's own viewer on the store's origin.
 
 /** Chromium's built-in PDF viewer extension. */
 const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
-
-async function openViewer(page: Page, name: string) {
-  const details = await select(page, name);
-  await details.getByRole("button", { name: "View", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
 
 test("a PDF opens from the store's origin as a PDF, never as a page, in the browser's own viewer", async ({
   watched: page,
@@ -26,7 +17,7 @@ test("a PDF opens from the store's origin as a PDF, never as a page, in the brow
   const pdf = await openViewer(page, "Tax return.pdf");
   const href = await pdf.getByRole("link", { name: "Open PDF" }).getAttribute("href");
   expect(href).toMatch(new RegExp(`^${storeUrl}/blobs/[0-9a-f]{32}/original\\?grant=`));
-  const answer = await request.get(href ?? "");
+  const answer = await checked(request.get(href ?? ""), "the PDF");
   expect(answer.status()).toBe(200);
   expect(answer.headers()["content-type"]).toBe("application/pdf");
   expect(answer.headers()["content-disposition"]).toMatch(/^inline; filename="Tax return\.pdf"/);
@@ -42,9 +33,7 @@ test("a PDF opens from the store's origin as a PDF, never as a page, in the brow
   const viewer = await page.context().newPage();
   try {
     const hasViewer = await viewer.evaluate(() => navigator.pdfViewerEnabled);
-    if (process.env.GITHUB_ACTIONS === "true") {
-      expect(hasViewer, "CI runs this spec in full Chromium").toBe(true);
-    }
+    expectInCi(hasViewer, "full Chromium's PDF viewer");
     if (hasViewer) {
       const opened = await viewer.goto(href ?? "");
       const headers = await opened?.allHeaders();

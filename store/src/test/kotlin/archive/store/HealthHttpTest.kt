@@ -5,6 +5,7 @@ import archive.store.testing.StoreHttpTest
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.tomcat.TomcatWebServer
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext
+import org.springframework.test.context.TestPropertySource
 import java.net.InetAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -90,5 +91,25 @@ class HealthHttpTest : StoreHttpTest() {
         assertEquals("127.0.0.1", config.host)
         val address = (context.webServer as TomcatWebServer).tomcat.connector.getProperty("address") as InetAddress
         assertTrue(address.isLoopbackAddress, address.toString())
+    }
+}
+
+/**
+ * server.address names another address, and the listener still binds HOST.
+ * 127.0.0.2 is loopback too, so nothing listens off this machine if it won.
+ */
+@TestPropertySource(properties = ["server.address=127.0.0.2"])
+class ServerAddressHttpTest : StoreHttpTest() {
+    @Autowired
+    lateinit var context: ServletWebServerApplicationContext
+
+    @Autowired
+    lateinit var config: StoreConfig
+
+    @Test
+    fun `the listener binds HOST, whatever server address says`() {
+        val server = context.webServer as TomcatWebServer
+        assertEquals(InetAddress.getByName(config.host), server.tomcat.connector.getProperty("address"))
+        assertEquals(200, http.get("/health").status)
     }
 }

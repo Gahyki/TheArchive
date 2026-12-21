@@ -21,7 +21,7 @@ import {
   UpdateFolderRequest,
 } from "../../web/src/contract/folders.ts";
 import { type AcceptedMime, kindOfMime } from "../../web/src/contract/formats.ts";
-import type { PartialDate } from "../../web/src/contract/partialDate.ts";
+import { type PartialDate, samePartialDate } from "../../web/src/contract/partialDate.ts";
 import { PeopleListResponse, type Person, personKey } from "../../web/src/contract/people.ts";
 import { compareAssets, type SortableAsset, sortAssets } from "../../web/src/contract/sort.ts";
 import { StatusResponse } from "../../web/src/contract/status.ts";
@@ -56,7 +56,15 @@ type BlobOverrides = {
   renditions?: Partial<Record<RenditionName, Rendition>>;
   serving?: Serving;
 };
-type PendingUpload = { request: CreateUploadRequest; account: Account; bytes: Buffer[]; offset: number; grant: string };
+/** cancelled: by the api, which leaves the store's room held until the browser releases it with the grant. */
+type PendingUpload = {
+  request: CreateUploadRequest;
+  account: Account;
+  bytes: Buffer[];
+  offset: number;
+  grant: string;
+  cancelled: boolean;
+};
 /**
  * ok: take it. drop: no answer, nothing kept. lost: kept, but no answer. slow:
  * take it after 1.5 s. hold: never answer (a PC that stopped mid-chunk).
@@ -132,7 +140,7 @@ export class MockArchive {
   holds: Hold[] = [];
   /** Assets per page when the request names no limit (the api's default). */
   pageSize = 100;
-  /** Every request: "api GET /api/folders", "store PATCH /uploads/<id>". */
+  /** Every request: "api GET /api/folders", "store PATCH /uploads/<id>"; and "store released <id>" for each release the store took. */
   log: string[] = [];
   bodies: { route: string; body: unknown }[] = [];
   private grants = 0;
@@ -465,8 +473,10 @@ export class MockArchive {
           return;
         }
         const body = SetTagsRequest.parse(this.body(request, "setTags"));
+        // As the api: a date saved back as it was keeps its source.
+        const kept = samePartialDate(stored.capturedOn, body.capturedOn);
+        stored.capturedOnSource = body.capturedOn === null ? null : kept ? stored.capturedOnSource : "user";
         stored.capturedOn = body.capturedOn;
-        stored.capturedOnSource = body.capturedOn ? "user" : null;
         stored.people = body.people.map((name) => this.person(name));
         await this.json(route, Asset, this.publicAsset(stored));
       },
@@ -491,7 +501,7 @@ export class MockArchive {
       ({ route, request, account }) => {
         const body = CreateUploadRequest.parse(this.body(request, "createUpload"));
         const id = newId();
-        this.uploads.set(id, { request: body, account, bytes: [], offset: 0, grant: "" });
+        this.uploads.set(id, { request: body, account, bytes: [], offset: 0, grant: "", cancelled: false });
         return this.json(route, UploadGrantResponse, this.uploadGrant(id), 201);
       },
     ],
@@ -499,14 +509,19 @@ export class MockArchive {
       "POST",
       /^\/api\/uploads\/([^/]+)\/grant$/,
       ({ route, id }) =>
-        this.uploads.has(id) ? this.json(route, UploadGrantResponse, this.uploadGrant(id)) : this.notFound(route),
+        this.uploads.get(id)?.cancelled === false
+          ? this.json(route, UploadGrantResponse, this.uploadGrant(id))
+          : this.notFound(route),
     ],
     ["POST", /^\/api\/uploads\/([^/]+)\/complete$/, ({ route, id }) => this.complete(route, id)],
     [
       "DELETE",
       /^\/api\/uploads\/([^/]+)$/,
       async ({ route, id }) => {
-        this.uploads.delete(id);
+        const upload = this.uploads.get(id);
+        if (upload) {
+          upload.cancelled = true;
+        }
         await route.fulfill({ status: 204 });
       },
     ],
@@ -558,7 +573,7 @@ export class MockArchive {
 
   private async complete(route: Route, uploadId: string): Promise<void> {
     const upload = this.uploads.get(uploadId);
-    if (!upload) {
+    if (!upload || upload.cancelled) {
       await this.error(route, 404, "not_found", "Not found.");
       return;
     }
@@ -686,6 +701,7 @@ export class MockArchive {
     }
     if (method === "DELETE") {
       this.uploads.delete(uploadId);
+      this.log.push(`store released ${uploadId}`);
       await route.fulfill({ status: 204, headers: this.cors() });
       return;
     }

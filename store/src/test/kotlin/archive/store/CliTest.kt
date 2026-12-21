@@ -31,10 +31,10 @@ class CliTest {
 
     private class Run(val code: Int, val out: String, val err: String)
 
-    private fun cli(vararg args: String, dataDir: Path? = null): Run {
+    private fun cli(vararg args: String, dataDir: Path? = null, settings: Map<String, String> = emptyMap()): Run {
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
-        val env = mapOf("ARCHIVE_STORE_DATA_DIR" to dataDir?.toString())
+        val env = mapOf("ARCHIVE_STORE_DATA_DIR" to dataDir?.toString()) + settings
         val code = StoreCli.run(args.toList(), { env[it] }, PrintStream(out, true), PrintStream(err, true))
         return Run(code, out.toString(), err.toString())
     }
@@ -53,6 +53,7 @@ class CliTest {
         assertEquals(0, info.code)
         assertContains(info.out, "Files: 0")
         assertContains(info.out, "Disk free: ")
+        assertFalse("Needs a look" in info.out, info.out)
         assertTrue(disk.toString() !in info.out, "info doesn't print the folder")
     }
 
@@ -73,12 +74,18 @@ class CliTest {
             store.put(Media.pdf("counted"), AcceptedMime.PDF)
             store.stop()
             Files.delete(store.dir.resolve("trash"))
+            val corrupt = store.blobDir("e".repeat(32))
+            Files.createDirectories(corrupt)
+            Files.writeString(corrupt.resolve("info.json"), "{ not json")
             val before = store.names("")
             val info = cli("info", dataDir = store.dir)
             assertContains(info.out, "Files: 1")
             assertContains(info.out, "Playable copies: not-needed 1")
             assertContains(info.out, "Uploads: completed 1")
+            assertContains(info.out, "Needs a look: 1 blob folder(s) without a readable info.json.")
             assertEquals(before, store.names(""), "no layout folder made")
+            assertEquals(listOf("info.json"), Durable.list(corrupt).map { it.fileName.toString() })
+            assertEquals("{ not json", Files.readString(corrupt.resolve("info.json")))
         }
     }
 
@@ -93,6 +100,31 @@ class CliTest {
         assertEquals(1, missing.code)
         assertContains(missing.err, "doesn't exist")
         assertTrue(!Files.exists(root.resolve("nowhere")))
+    }
+
+    @Test
+    fun `a bad setting stops a command with the variable's name, never its value`() {
+        val dataDir = root.resolve("store")
+        for (command in listOf("init", "info")) {
+            val refused = cli(command, dataDir = dataDir, settings = mapOf("ARCHIVE_STORE_QUOTA_BYTES" to "abc"))
+            assertEquals(1, refused.code, command)
+            assertContains(refused.err, "ARCHIVE_STORE_QUOTA_BYTES")
+            assertFalse("abc" in refused.out + refused.err, refused.err)
+        }
+        assertFalse(Files.exists(dataDir), "init made nothing")
+    }
+
+    @Test
+    fun `a first start on a relative data dir that isn't there makes it a store`() {
+        val parent = Path.of("build", "first-run-${TestStore.newId()}")
+        try {
+            TestStore.start(dir = parent.resolve("store")).use { store ->
+                assertEquals("""{"status":"ok"}""", store.http.get("/health").text)
+                assertEquals(listOf(".archive-store", "blobs", "tmp", "transcoder.json", "trash", "uploads"), store.names(""))
+            }
+        } finally {
+            Durable.deleteTree(parent)
+        }
     }
 
     @Test

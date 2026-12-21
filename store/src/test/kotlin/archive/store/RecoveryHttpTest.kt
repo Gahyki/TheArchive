@@ -32,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -240,6 +241,23 @@ class RecoveryHttpTest {
             assertEquals(0, store.store.usedBytes())
         } finally {
             store.close()
+        }
+    }
+
+    @Test
+    fun `the store sweeps partial uploads idle past 24 h on its own, without a restart`() {
+        val clock = TestClock(Instant.parse("2026-01-01T00:00:00Z"))
+        TestStore.start(TestStore.Options(clock = clock, tuning = StoreTuning(sweepEvery = Duration.ofMillis(50)))).use { store ->
+            val stale = Media.concat(Media.pdf("left"), ByteArray(10_000))
+            val staleId = newId()
+            assertEquals(204, store.sendChunk(staleId, TestGrants.upload(staleId, newId(), stale.size.toLong(), "application/pdf"), 0, stale.copyOf(5000)).status)
+            clock.advance(Duration.ofHours(25))
+            val deadline = System.nanoTime() + 10_000_000_000
+            while (staleId in store.names("uploads") && System.nanoTime() < deadline) {
+                Thread.sleep(10)
+            }
+            assertFalse(staleId in store.names("uploads"), "swept by the store's own timer")
+            assertEquals(0, store.store.usedBytes())
         }
     }
 
@@ -454,6 +472,9 @@ class RecoveryHttpTest {
             assertTrue(kotlin.runCatching { DataDir.open(root.resolve("nowhere"), createIfMissing = false) }.isFailure)
             assertFalse(Files.exists(root.resolve("nowhere")))
 
+            val made = DataDir.open(root.resolve("data").resolve("store"), createIfMissing = true)
+            assertNotNull(Records.readMarker(made.marker()).valueOrNull(), "a readable marker")
+            assertEquals(listOf(".archive-store", "blobs", "tmp", "trash", "uploads"), Durable.list(made.root).map { it.fileName.toString() }.sorted())
         } finally {
             Durable.deleteTree(root)
         }

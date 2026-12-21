@@ -24,7 +24,10 @@ import archive.store.testing.TestStore.Companion.newId
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
+import org.junit.jupiter.api.extension.ExtendWith
 import org.slf4j.LoggerFactory
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.node.ObjectNode
 import java.nio.file.Files
 import java.time.Instant
@@ -39,6 +42,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Playable copies and posters: what gets made, one at a time, and how failures and lack of room are tried again. */
+@ExtendWith(OutputCaptureExtension::class)
 class DerivativesHttpTest {
     private val mib = 1024 * 1024
 
@@ -270,6 +274,50 @@ class DerivativesHttpTest {
             assertEquals(DerivativeState.NOT_NEEDED, info.derivative)
             store.store.idle()
             assertEquals(listOf(FakeTranscoder.Call("poster", options = PosterOptions(AcceptedMime.JPEG, null, 6))), transcoder.calls.toList())
+        }
+    }
+
+    @Test
+    fun `a WebP or PNG photo gets a poster from the image, with no copy`() {
+        val transcoder = FakeTranscoder()
+        start(TestStore.Options(transcoder = transcoder)).use { store ->
+            for ((bytes, mime) in listOf(Media.webp() to AcceptedMime.WEBP, Media.png() to AcceptedMime.PNG)) {
+                val info = store.put(bytes, mime)
+                assertEquals(DerivativeState.NOT_NEEDED, info.derivative, mime.wire)
+                store.store.idle()
+                assertEquals("image/jpeg", store.info(info.blobId).renditions.poster?.mime, mime.wire)
+                val poster = store.rendition(info.blobId, "poster", TestGrants.view(info.blobId, "sticker.${mime.wire.substringAfter('/')}"))
+                assertContains(poster.header("Content-Disposition")!!, "filename=\"sticker-poster.jpg\"")
+            }
+            assertEquals(
+                listOf(
+                    FakeTranscoder.Call("poster", options = PosterOptions(AcceptedMime.WEBP, null, null)),
+                    FakeTranscoder.Call("poster", options = PosterOptions(AcceptedMime.PNG, null, null)),
+                ),
+                transcoder.calls.toList(),
+            )
+        }
+    }
+
+    @Test
+    fun `a copy job that throws is logged, and the next blob's copy is still made`(output: CapturedOutput) {
+        var broken = false
+        val disk = DiskSpace { if (broken) throw IllegalStateException("The disk can't be read.") else 1L shl 40 }
+        start(TestStore.Options(transcoder = FakeTranscoder(), diskSpace = disk)).use { store ->
+            val uploadId = store.upload(hevcMov, AcceptedMime.QUICKTIME)
+            // Only the copy job reads the free bytes after this; it throws before making anything.
+            broken = true
+            val first = try {
+                TestStore.blobInfo(store.complete(uploadId)).also { store.store.idle() }
+            } finally {
+                broken = false
+            }
+            assertContains(output.out, "Making the copies of blob ${first.blobId} failed.")
+            assertEquals(DerivativeState.PENDING, store.info(first.blobId).derivative)
+
+            val next = store.put(hevcMov, AcceptedMime.QUICKTIME)
+            store.store.idle()
+            assertEquals(DerivativeState.READY, store.info(next.blobId).derivative)
         }
     }
 

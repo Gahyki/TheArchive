@@ -84,3 +84,16 @@ export function grantResponse(uploadId: string, size: number, extra: Partial<Upl
     ...extra,
   };
 }
+
+export type Call = { url: string; init: RequestInit };
+
+/** A fetch that records each call and answers it with respond's Response. */
+export function fakeFetch(respond: (call: Call) => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { url: String(input), init: init ?? {} };
+    calls.push(call);
+    return respond(call);
+  }) as typeof fetch;
+  return { fetcher, calls };
+}

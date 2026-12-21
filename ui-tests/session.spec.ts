@@ -81,3 +81,55 @@ test("a sign-out the api didn't take says why and keeps the library", async ({ p
   await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
   await expect(page.getByText(SIGNED_OUT_NOTE)).toHaveCount(0);
 });
+
+test("when the api can't say who is signed in, the page says Archive didn't load, and Try again loads the library", async ({
+  page,
+  archive,
+}) => {
+  archive.fail("GET", /^\/api\/me$/, 500, "internal", "Down.");
+  await page.goto("/");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Archive didn't load" })).toBeVisible();
+  await expect(main.getByText("Something went wrong. Try again.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0);
+  await expect(page.locator("[data-pc-state]")).toHaveCount(0);
+
+  await main.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Your PC is on");
+  expect(archive.count("api GET /api/me")).toBe(2);
+  // The PC status was first asked for after the second /api/me, never while the page said it didn't load.
+  expect(archive.log.indexOf("api GET /api/status")).toBeGreaterThan(archive.log.lastIndexOf("api GET /api/me"));
+
+  await page.route("**/api/me", (route) => route.abort("connectionrefused"));
+  await page.reload();
+  await expect(main.getByRole("heading", { name: "Archive didn't load" })).toBeVisible();
+  await expect(main.getByText("Can't reach Archive. Check your connection and try again.")).toBeVisible();
+});
+
+test("a sign-in that runs out mid-use: a rename that won't save and a folder that won't open say you're signed out", async ({
+  page,
+  archive,
+}) => {
+  archive.folder("Trips");
+  const photo = archive.asset("photo.jpg");
+  await page.goto("/");
+  await page.getByRole("button", { name: /photo\.jpg/ }).click();
+  const details = page.getByRole("complementary", { name: "photo.jpg" });
+  await details.getByRole("button", { name: "Rename" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename file" });
+  await rename.getByLabel("File name").fill("beach.jpg");
+  archive.account = "signed-out";
+  await rename.getByRole("button", { name: "Rename" }).click();
+  await expect(rename.getByRole("alert")).toHaveText("You're signed out. Sign in again.");
+  await expect(rename.getByLabel("File name")).toHaveValue("beach.jpg");
+  expect(archive.count(`api PATCH /api/assets/${photo.id}`)).toBe(1);
+
+  await page.keyboard.press("Escape");
+  await expect(rename).toHaveCount(0);
+  await expect(details).toBeVisible();
+  await details.getByRole("button", { name: "Close details" }).click();
+  await page.getByRole("list", { name: "Folders and files" }).getByRole("link", { name: /Trips/ }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Trips" })).toBeVisible();
+  await expect(page.locator("#files").getByRole("alert")).toHaveText("You're signed out. Sign in again.");
+});

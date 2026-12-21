@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { storeUrl } from "../ports.ts";
 import { canRecordMp4, m4aBoxes, recordMp4, webp } from "./media.ts";
-import { detail, expect, fileRows, fixture, newFolder, select, test, uniqueName, upload, uploadItem } from "./support.ts";
+import { detail, expect, fileRows, fixture, needs, newFolder, openViewer, select, test, uniqueName, upload, uploadItem } from "./support.ts";
 
 // The real web, api, store and Postgres: upload, the store's sniffing and complete, details, then View.
 
@@ -14,14 +14,6 @@ function blobRequests(page: Page): string[] {
     }
   });
   return seen;
-}
-
-async function openViewer(page: Page, name: string) {
-  const details = await select(page, name);
-  await details.getByRole("button", { name: "View", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name });
-  await expect(dialog).toBeVisible();
-  return dialog;
 }
 
 test("a photo: details first, from Postgres, with the date from its EXIF; View shows it from the store", async ({ watched: page }) => {
@@ -98,7 +90,8 @@ test("an M4A is taken from its tracks and dated from the file", async ({ watched
 });
 
 test("an H.264 MP4 plays straight from the store, and can be sought", async ({ watched: page }) => {
-  test.skip(!(await canRecordMp4(page)), "this Chromium can't record H.264 MP4, so there is no real clip to upload");
+  const canRecord = await canRecordMp4(page);
+  needs(canRecord, "a Chromium that records H.264 MP4, for a real clip to upload");
   const clip = await recordMp4(page, "VID_20261217_clip.mp4");
   await newFolder(page, uniqueName("Videos"));
   await upload(page, [clip]);

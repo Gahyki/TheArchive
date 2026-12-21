@@ -34,6 +34,17 @@
       "expected": ["IMG_1.jpg", "img_2.jpg", "IMG_10.jpg"]
     },
     {
+      "name": "equal number runs, then the rest decides",
+      "assets": [
+        { "id": "00000000-0000-4000-8000-000000000061", "name": "IMG_02b.jpg", "uploadedAt": "2020-01-01T00:00:00.000Z", "capturedOn": { "year": 2010, "month": 6, "day": 15 } },
+        { "id": "00000000-0000-4000-8000-000000000062", "name": "IMG_2a.jpg", "uploadedAt": "2020-01-01T00:00:00.000Z", "capturedOn": { "year": 2010, "month": 6, "day": 15 } },
+        { "id": "00000000-0000-4000-8000-000000000063", "name": "file 01 (10).jpg", "uploadedAt": "2020-01-01T00:00:00.000Z", "capturedOn": { "year": 2010, "month": 6, "day": 15 } },
+        { "id": "00000000-0000-4000-8000-000000000064", "name": "file 1 (9).jpg", "uploadedAt": "2020-01-01T00:00:00.000Z", "capturedOn": { "year": 2010, "month": 6, "day": 15 } },
+        { "id": "00000000-0000-4000-8000-000000000065", "name": "file 1 (2).jpg", "uploadedAt": "2020-01-01T00:00:00.000Z", "capturedOn": { "year": 2010, "month": 6, "day": 15 } }
+      ],
+      "expected": ["file 1 (2).jpg", "file 1 (9).jpg", "file 01 (10).jpg", "IMG_2a.jpg", "IMG_02b.jpg"]
+    },
+    {
       "name": "no capturedOn and the same upload time go by name",
       "assets": [
         { "id": "00000000-0000-4000-8000-000000000031", "name": "b.pdf", "uploadedAt": "2020-01-01T00:00:00.000Z", "capturedOn": null },

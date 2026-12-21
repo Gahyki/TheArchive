@@ -21,9 +21,12 @@ import archive.api.testing.storeError
 import archive.api.storeclient.StoreRequestException
 import archive.api.testing.TestAccounts
 import archive.openapi.RequestCheck
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.test.context.TestPropertySource
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -38,6 +41,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @TestPropertySource(properties = ["archive.test.app=assets"])
+@ExtendWith(OutputCaptureExtension::class)
 class AssetsHttpTest : MetadataHttpTest() {
     @Autowired
     lateinit var catchUp: CatchUp
@@ -283,6 +287,47 @@ class AssetsHttpTest : MetadataHttpTest() {
         catchUp.run(emptyList(), answered = true, budget = Duration.ofMillis(60))
         val left = pending().size
         assertTrue(left > 0 && left <= files.size - CatchUp.CONCURRENCY, "$left left")
+    }
+
+    @Test
+    fun `the store's own 404 not_found for a blob means it is already gone, so the row leaves the queue`() {
+        val file = uploadFile(premium, folder(), "already-gone.jpg")
+        store.blobs.remove(file.blobId)
+        assertEquals(204, premium.delete("/api/assets/${file.assetId}").status)
+        assertEquals(1, store.callsTo("delete ${file.blobId}").size)
+        assertEquals(emptyList(), pending())
+    }
+
+    @Test
+    fun `a catch-up that fails in Postgres is logged and the delete still answers 204`(output: CapturedOutput) {
+        val file = uploadFile(premium, folder(), "unrecorded.jpg")
+        store.deleteErrors[file.blobId] = storeError(500, ErrorCode.INTERNAL)
+        jdbc.sql("alter table blob_deletions add constraint refuse_for_test check (attempts = 0) not valid").update()
+        try {
+            assertEquals(204, premium.delete("/api/assets/${file.assetId}").status)
+        } finally {
+            jdbc.sql("alter table blob_deletions drop constraint refuse_for_test").update()
+        }
+        assertEquals(404, premium.get("/api/assets/${file.assetId}").status)
+        assertEquals(listOf(file.blobId to 0), pending(), "still queued for a later catch-up")
+        assertEquals(1, output.all.lines().count { "Catching up with the store failed." in it })
+    }
+
+    @Test
+    fun `a derivative state Postgres won't save is logged and the view still answers with its grant`(output: CapturedOutput) {
+        val file = uploadFile(premium, folder(), "clip.mov", blobInfo(AcceptedMime.QUICKTIME, derivative = DerivativeState.PENDING))
+        store.blobs[file.blobId] = assertNotNull(store.blobs[file.blobId]).copy(derivative = DerivativeState.READY)
+        jdbc.sql("alter table assets add constraint refuse_for_test check (derivative <> 'ready') not valid").update()
+        val answer = try {
+            premium.post("/api/assets/${file.assetId}/view")
+        } finally {
+            jdbc.sql("alter table assets drop constraint refuse_for_test").update()
+        }
+        assertEquals(200, answer.status, answer.toString())
+        val view = read<ViewGrantResponse>(answer)
+        assertEquals(GrantRequest.View(TestAccounts.PREMIUM.sub, file.assetId, file.blobId, "clip.mov"), grants.forToken(view.grant))
+        assertEquals(DerivativeState.PENDING, read<Asset>(premium.get("/api/assets/${file.assetId}")).derivative)
+        assertEquals(1, output.all.lines().count { "Catching up with the store failed." in it })
     }
 
     @Test

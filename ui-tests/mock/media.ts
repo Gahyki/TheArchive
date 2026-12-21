@@ -15,6 +15,14 @@ export function silentMp3(frames = 20): Buffer {
   return Buffer.concat(Array.from({ length: frames }, () => frame));
 }
 
+/** ADTS frames of silence (AAC LC, 44.1 kHz, stereo), about 23 ms each. */
+export function silentAdts(frames: number): Buffer {
+  const silence = [0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c];
+  const length = 7 + silence.length;
+  const header = [0xff, 0xf1, 0x50, 0x80 | ((length >> 11) & 0x03), (length >> 3) & 0xff, ((length & 0x07) << 5) | 0x1f, 0xfc];
+  return Buffer.concat(Array.from({ length: frames }, () => Buffer.from([...header, ...silence])));
+}
+
 /** A one-page PDF. */
 export const PDF = Buffer.from(
   [

@@ -113,7 +113,8 @@ must be pinned by sha256 in `scripts/binary-files.sha256` (`<sha256>  <path>`
 lines). A fixture's metadata can carry names, paths, a device or a place, so
 look at it (for example with `exiftool`) and strip it before you pin it; a pin
 for a file that isn't there fails too. `scripts/check-no-leaks.test.sh` tests
-the guard. verify and CI run both.
+the guard. verify and CI run both; CI's leaks job also runs `bash -n` on every
+script and every other `scripts/*.test.sh` (Running and checking).
 
 The built web app (`dist`) is checked too, since previews and deploys serve
 it: `scripts/check-web-build.sh` fails when it holds this checkout's path (or
@@ -254,6 +255,10 @@ browser.
 `grant/` also has `src/keys` (the key script, `scripts/grant-keys.sh`, kept
 out of both apps' jars) and `src/testFixtures` (keys, grants and a test clock
 for both apps' tests: `testFixtures(project(":grant"))`).
+`scripts/grant-keys.test.sh` runs the script with a stub Gradle and mise:
+where the task runs, what it gets, that any other argument stops it first,
+and that, not yet under mise, it runs itself again under mise's Java with
+every argument.
 
 The api and the store share only `grant/` and the specs. They run on
 different machines and are updated apart (the store by hand on the owner's
@@ -290,9 +295,10 @@ file does (Running and checking).
 `openapi/api.yaml` and `openapi/store.yaml` (OpenAPI 3.1) are the one
 contract: every route, request, answer, status and header. Api operations
 say `x-auth` (`none`, `account` or `sign-in`), store operations `x-grant` (the grant
-action) and `x-caller`. Response objects allow no extra fields, so a server
-that sends one fails its tests. They match the TypeScript reference's HTTP
-contract, except that paths use `{param}` templates.
+action) and `x-caller`. Object schemas allow no extra fields (`SpecRulesTest`
+checks every one), so a server that sends one fails its tests. They match the
+TypeScript reference's HTTP contract, except that paths use `{param}`
+templates.
 
 - Kotlin DTOs: `archive.api.contract` (api) and `archive.store.contract`
   (store), plus `archive.api.storeclient.StoreBlobInfo` (the store's answer as
@@ -303,12 +309,18 @@ contract, except that paths use `{param}` templates.
   rules, how sizes read in messages) run from the same cases:
   `openapi/cases/*.json`, read by the api's and the store's `ContractTest`,
   `archive.api.testing.AccessCases` (for `ArchiveAccessTest`) and the web's
-  `web/tests/contract/{cases,access}.test.ts`.
+  `web/tests/contract/{cases,access}.test.ts`. Kotlin tests read a group with
+  `group("name")` (`archive.api.testing`, `archive.store.testing`), which fails
+  on a missing or empty one, and `CasesTest` (openapi) holds each file's
+  groups, so a renamed group can't pass by running none.
 - The web's types are generated from the specs with openapi-typescript into
   `web/src/contract/{api,store}.gen.ts` (`npm run contract`;
-  `npm run contract:check` fails when they're stale). The generator lives in
+  `npm run contract:check` fails when they're stale,
+  `web/tests/contractTypes.test.ts`). The generator lives in
   `tools/contract-gen` with its own lockfile, because it needs TypeScript 5's
-  compiler API and the web uses TypeScript 7. The web's zod validators and
+  compiler API and the web uses TypeScript 7; that test skips without its
+  `node_modules`, but not in CI, where `contract:check` installs them before
+  the unit tests. The web's zod validators and
   route tables are checked against the generated types at compile time
   (`web/src/contract/checks.ts`): each schema parses to exactly its generated
   type, and each route is a real path and method whose answer is the
@@ -324,7 +336,12 @@ contract, except that paths use `{param}` templates.
   a refusal, so the request must *not* fit. Each answer must be a documented
   status, with the documented content type, a body that fits the schema (or no
   body), and the required headers. `raw(...)` sends exactly what you give it,
-  unchecked, for requests outside the spec on purpose.
+  unchecked, for requests outside the spec on purpose. Every object schema is
+  closed (Contracts), so an answer with a field its schema doesn't have fails
+  too. `SpecClientTest` holds it to that against a canned server: an
+  undocumented status, an extra field, a missing required header or a body
+  where none is documented fails the test, and a request that doesn't fit
+  fails it before anything is sent.
 - `OpenApiSpec.api` / `.store`: `checkSchema(name, json)`, `checkRequest`,
   `checkResponse`, `schemaEnum(name)`, `operation(id)`.
 - `SpecCoverage.problems(spec, served)` for the coverage tests: every served
@@ -434,7 +451,7 @@ people (`name_key` unique), asset_people, uploads, and the work the api owes
 the store (`blob_deletions`, `upload_reclaims`). `V2__shared_visibility` lets
 a folder be `shared`; a shared-root rule and the share list come with the
 shared-folders work. A migration a database has run is never edited: changes
-are new migrations.
+are new migrations, and `MigrationTest` pins each one's Flyway checksum.
 
 ### Routes (openapi/api.yaml)
 
@@ -868,10 +885,15 @@ the store doesn't take gets no Retry (`useUploads.ts`). The sort's name rule is 
 instead of `Intl.Collator`, to match the api's. Vite reads the web's own settings (`HOST` and the
 ports and store URL) from `.env` by `scripts/dev-lib.sh`'s rule, so
 `npm run dev` alone matches the api and the store; `ARCHIVE_SKIP_DOTENV=1`
-turns that off. Unit tests (`npm test`, Node's test runner through tsx) are
-for plain modules; components are covered by Playwright in `ui-tests/`
-against a mock api and store (`ui-tests/mock/archive.ts`, Playwright route
-stubs that parse every answer with the contract's schemas).
+turns that off. `web/tests/viteConfig.test.ts` holds the dev server and the
+preview to `openapi/cases/env.json`'s bind address and port cases, the api's
+and the store's rules, and to dev-lib's `.env` rule. Vite stops on a blank
+port, where the apps fall back, and takes some bind addresses the apps
+refuse, so the test leaves those cases out. Unit tests (`npm test`, Node's
+test runner through tsx) are for plain modules; components are covered by
+Playwright in `ui-tests/` against a mock api and store
+(`ui-tests/mock/archive.ts`, Playwright route stubs that parse every answer
+with the contract's schemas).
 
 ### End-to-end tests
 
@@ -886,21 +908,38 @@ health checks between the api and the store), the api and the web. Ports:
 member's api and web, +7 and +8 an api and web with no local sign-in.
 
 What it covers: folders; an upload of each format (the store's fixtures, a
-WebP and an H.264 MP4 the browser makes, a boxes-only M4A); details before
-View, with nothing fetched from the store until then; View showing pictures,
+WebP and an H.264 MP4 the browser makes, a boxes-only M4A), and the store's
+own CORS from the app's page for HEAD and DELETE on an upload, so Retry can
+resume one and Cancel give it up (`uploads.spec.ts`); a delete taking the
+file's bytes off the PC (its old grant gets the store's 404) and then its
+folder, a renamed file opening under its new name and a moved one from its
+new folder, and a renamed and moved folder keeping both after a reload
+(`manage.spec.ts`); details before View, with nothing fetched from the
+store until then; View showing pictures,
 playing audio and video (with ranges and seeking) and opening PDFs from the
 store's origin under its sandbox CSP (in the browser's own viewer on GitHub's
 runners, where `e2e-pdf` runs in full Chromium; the headless shell used
 elsewhere has no viewer and downloads them); HEIC and HEVC copies' state; tags and
 the listing order; people suggestions; the PC status off and on again as the
-store stops and starts, with checks at least a minute apart for six tabs;
-private and shared folders refused, and someone else's of each hidden;
+store stops and starts, with checks at least a minute apart for six tabs, and
+while it is off: browsing and tags working, a delete answered at once and
+caught up with the store's next answer, and an upload and View that fail
+with a plain sentence, then finish with Retry and Try again once it is back;
+private and shared folders refused, and someone else's of each hidden (its
+link says the folder isn't here);
 members and signed-out callers refused; the Origin check; a quota refusal
 before a byte is stored; grants signed with another key, changed, or past
 their time; HTML and SVG refused from their bytes. Each e2e test checks every
 answer its pages got, and its page, for the data dir or its name (`watched`
 in `support.ts`; the status spec does the same for its six tabs), and checks
-the answers it asks for itself; a store spec checks the error answers too.
+the answers it asks for itself (`checked`); a store spec checks the error
+answers too. No e2e spec or helper, nor any `ui-tests` file they import,
+routes a request (`web/tests/e2eSpecs.test.ts`): with any route set,
+Playwright answers every CORS preflight itself and hides the store's own. A
+spec that would skip or fall back without something the run lacks (the
+run's Postgres container, the grant key, a browser that records
+H.264, the PDF viewer) fails instead in CI (`GITHUB_ACTIONS=true`), which
+provides them all.
 
 `ARCHIVE_E2E_NATIVE=1` runs the same specs with the api as its native image.
 
@@ -929,18 +968,23 @@ ending the Archive session once its role is 5 minutes old;
 - `scripts/dev.sh`: the store, the api and the web from `.env`, on
   127.0.0.1 (4302, 4301, 4300). The api needs `DATABASE_URL`. `.env` is read
   as `KEY=VALUE` lines, never run; the shell's own values win; the store and
-  the web never get `ARCHIVE_GRANT_PRIVATE_KEY`, `DATABASE_URL` or
-  `ARCHIVE_DEV_ACCOUNT`. Works on bash 3.2 and up (`scripts/dev-lib.sh`,
-  tested by `scripts/dev-lib.test.sh`). The web there is Vite's dev server,
-  for this machine only: its pages, imports, 403 page and error overlay show
-  local paths. It reads only `web/` and `node_modules` (`server.fs.allow`), so
-  never the store's data dir (`data/store` by default) or the rest of the
+  the web never get the api's secrets (`API_SECRETS` in `scripts/dev-lib.sh`:
+  `ARCHIVE_GRANT_PRIVATE_KEY`, `DATABASE_URL`, `ARCHIVE_DEV_ACCOUNT`,
+  `ARCHIVE_OIDC_CLIENT_SECRET`, `ARCHIVE_SESSION_SECRET`). Works on bash 3.2
+  and up (`scripts/dev-lib.sh`, tested by `scripts/dev-lib.test.sh`). The web
+  there is Vite's dev server, for this machine only: its pages, imports, 403
+  page and error overlay show local paths. It reads only `web/` and
+  `node_modules` (`server.fs.allow`), so never the store's data dir (`data/store` by default) or the rest of the
   repo (`web/tests/viteFiles.test.ts`). `scripts/dev.sh --preview` serves the
   built app instead, for previews: `vite build`, `scripts/check-web-build.sh`
   on it, then `vite preview` on the same port, with the deployed headers and
   the dev server's `/api` proxy. It holds no local path, but local sign-in
   works the same, so while `ARCHIVE_DEV_ACCOUNT` is set its port is never
-  forwarded either (Accounts and access).
+  forwarded either (Accounts and access). `scripts/dev.test.sh` runs it with
+  stub processes: what each gets from `.env` and the shell, which web it
+  serves, `--preview`'s check, that one stopping stops all, and that, not yet
+  under mise, it runs itself again under mise's Java and Node with its
+  argument.
 - `scripts/verify.sh <worktree> <name> <pgport>`: the leak guard and its
   tests; the dev helpers' tests; the Gradle build with every Kotlin test
   against a throwaway Postgres on `127.0.0.1:<pgport>` (0 = random; random
@@ -948,7 +992,12 @@ ending the Archive session once its role is 5 minutes old;
   `-Pnative`, on GraalVM); the web's
   contract check, typecheck, lint, build, that the build holds no local path
   (`scripts/check-web-build.sh`, and its tests) and unit tests. Prints
-  `name=rc` lines and `verify=<rc>`.
+  `name=rc` lines and `verify=<rc>`. `scripts/verify.test.sh` runs it on
+  stub checks and a stub mise: its verdicts, its Postgres on loopback, the
+  password kept hidden, and that, not yet under mise, it runs itself again
+  under mise's Java and Node with every argument. verify runs only the leak
+  guard's, dev-lib's and the built-app check's shell tests; CI's leaks job
+  runs every `scripts/*.test.sh` (below).
 - `scripts/e2e-theweb.sh <theweb-checkout> <name> <portbase>`: sign-in
   through TheWeb (End-to-end tests), on `<portbase>` to `<portbase>+8`. The
   TheWeb checkout needs its `node_modules`; its HEAD needs the provider and
@@ -959,7 +1008,11 @@ ending the Archive session once its role is 5 minutes old;
   unset = random), `ARCHIVE_E2E=only` runs just those, and
   `ARCHIVE_E2E_NATIVE=1` makes the api its native image. CI runs the mocked
   UI tests in the web job, e2e in its own job, and e2e on the native api in
-  the native job.
+  the native job. `scripts/ui.test.sh` runs it with stub Playwright, npm,
+  docker and mise: its verdicts, the projects, ports and settings Playwright
+  gets, the password and grant key kept out of every output, its clean-up,
+  and that, not yet under mise, it runs itself again under mise's Java and
+  Node with every argument.
 - The api's native image: `./gradlew --no-daemon -Pnative :api:nativeCompile`
   on GraalVM 25 (locally `mise exec java@graalvm-community-25.0.2 --`); the
   binary is `api/build/native/nativeCompile/archive-api`. `-Pnative` is
@@ -1009,17 +1062,22 @@ ending the Archive session once its role is 5 minutes old;
   they are trusted with the layer cache, as the wrapper distribution in it
   is, checked against `distributionSha256Sum` only when that step downloads
   it (checked: once installed, a wrong one still runs). `NativeImageBuildTest`
-  pins both stages line by line; the zip's coordinates, the download
-  resolving it and nativeCompile's input; that `.dockerignore` keeps the
-  checkout's `.gradle` and `build` out; and that `gradle.properties` sets no
-  project cache dir or verification mode, as system properties either.
+  pins both stages line by line and both bases' digests; the zip's
+  coordinates, the download resolving it and nativeCompile's input; a build
+  context (`.dockerignore`) of only what the Dockerfile copies, with the
+  checkout's `.env`, keys, `.gradle` and `build` kept out; that
+  `gradle.properties` sets no project cache dir or verification mode, as
+  system properties either; and the key script's absence from the api's
+  classes.
   Whether Vercel keeps the layers from one build to the next is not verified
   ([pc-setup.md](pc-setup.md), section 4).
   `scripts/api-image.sh <name> <port>` builds the image and
   checks it answers health and refuses sign-in, published on 127.0.0.1 only;
   the api shares its Postgres container's network, so it reaches Postgres on
-  loopback, without TLS. `DbHints` lets pgjdbc make the TLS socket factory
-  `DatabaseUrl` names off loopback (`DefaultJavaSSLFactory`). Jackson's Kotlin
+  loopback, without TLS (`scripts/api-image.test.sh` runs it with stub docker
+  and curl: its verdicts, what it publishes, the password and its clean-up).
+  `DbHints` lets pgjdbc make the TLS socket factory `DatabaseUrl` names off
+  loopback (`DefaultJavaSSLFactory`). Jackson's Kotlin
   module needs reflection hints in the native image: `JsonShapeHints` gives
   them to every class in `archive.api.contract` and `archive.api.storeclient`
   and to Kotlin's empty collections; a new JSON shape elsewhere needs adding
@@ -1056,6 +1114,24 @@ ending the Archive session once its role is 5 minutes old;
   image's check above covers. The wrapper distribution is checked only when
   it is downloaded. `web/tests/ciWorkflow.test.ts` pins the three jobs'
   Gradle home, cache paths and keys.
+- CI runs on every push to main and every pull request, with a read-only
+  token; each checkout keeps no token, and the leaks job's has every commit.
+  Actions are pinned by commit and images by digest, the scripts' Postgres
+  the same as CI's. The leaks job runs `bash -n` on every script, then every
+  `scripts/*.test.sh`, so a new one needs no change to `ci.yml` (each runs
+  with no argument; most share `scripts/test-lib.sh`), and a red one doesn't
+  stop the rest. A step that pipes sets `shell: bash`, which adds pipefail
+  (GitHub's default is `bash -e`, so a failed `ui.sh` piped to `tee` would
+  pass). A newer push to a pull request
+  cancels its older run; a push to main neither waits for nor cancels
+  another's. A failed job keeps its reports for 7 days: the
+  Kotlin test reports, the mocked UI tests' `test-results/` (their traces,
+  and the JUnit report Playwright writes under `CI`), and the e2e jobs' logs
+  (Playwright's, with the store's and the api's output) and JUnit report, not
+  their traces. Anyone signed in to GitHub can download them, so they hold
+  only a run's throwaway values (`ui.sh` keeps the grant key out of its logs).
+  `web/tests/ciWorkflow.test.ts` pins all of it, runs the e2e jobs' Logs step
+  on a stand-in logs dir, and checks each job's checks in order.
 
 ## Dependencies
 

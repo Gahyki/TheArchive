@@ -9,15 +9,24 @@ import {
   fetchBlobInfo,
   fetchUploadOffset,
   OFFSET_TIMEOUT_MS,
+  readRenditionAt,
   type StoreUploadTarget,
   sendUploadChunk,
 } from "../src/store/client.js";
+import { abortableSleep } from "../src/upload/engine.js";
 import { COMPLETE_TIMEOUT_MS, createUploadTransport } from "../src/upload/transport.js";
 import { asset, BLOB_ID, uuid } from "./fixtures.js";
 
 const target: StoreUploadTarget = { storeUrl: "http://127.0.0.1:4312", uploadId: uuid(), grant: "upload-grant" };
+const view: ViewGrantResponse = {
+  assetId: uuid(),
+  blobId: BLOB_ID,
+  storeUrl: "http://127.0.0.1:4312",
+  grant: "view-grant",
+  expiresAt: "2026-12-17T10:30:00.000Z",
+};
 
-/** Just enough of XMLHttpRequest for one chunk; the test answers it, or doesn't. */
+/** Just enough of XMLHttpRequest for one chunk: it keeps what was sent, and the test answers it, or doesn't. */
 class FakeXhr {
   static current: FakeXhr | null = null;
   upload: { onprogress: ((event: { loaded: number }) => void) | null } = { onprogress: null };
@@ -27,14 +36,23 @@ class FakeXhr {
   status = 0;
   responseText = "";
   aborted = false;
+  withCredentials = false;
+  opened: string[] = [];
+  requestHeaders: Record<string, string> = {};
+  body: unknown;
   private responseHeaders: Record<string, string> = {};
 
-  open(): void {}
-  setRequestHeader(): void {}
+  open(method: string, url: string): void {
+    this.opened = [method, url];
+  }
+  setRequestHeader(name: string, value: string): void {
+    this.requestHeaders[name] = value;
+  }
   getResponseHeader(name: string): string | null {
     return this.responseHeaders[name.toLowerCase()] ?? null;
   }
-  send(): void {
+  send(body: unknown): void {
+    this.body = body;
     FakeXhr.current = this;
   }
   abort(): void {
@@ -45,6 +63,10 @@ class FakeXhr {
     this.status = status;
     this.responseHeaders = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
     this.onload?.();
+  }
+  /** No answer at all: the browser's network error. */
+  fail(): void {
+    this.onerror?.();
   }
 }
 
@@ -122,11 +144,62 @@ test(
   }),
 );
 
+test(
+  "a chunk goes as one PATCH with its grant, offset and content type; no offset, or no answer, is an error",
+  withFakeXhr(async () => {
+    const chunk = new Blob(["efgh"]);
+    const unsaid = settled(sendUploadChunk(target, 4, chunk, () => {}, new AbortController().signal));
+    const xhr = FakeXhr.current;
+    assert.ok(xhr);
+    assert.deepEqual(xhr.opened, ["PATCH", `http://127.0.0.1:4312/uploads/${target.uploadId}`]);
+    assert.deepEqual(xhr.requestHeaders, {
+      Authorization: "Bearer upload-grant",
+      "Upload-Offset": "4",
+      "Content-Type": "application/offset+octet-stream",
+    });
+    assert.equal(xhr.body, chunk);
+    assert.equal(xhr.withCredentials, false);
+    xhr.answer(204, {});
+    await flush();
+    assert.ok(unsaid.error instanceof RequestError);
+    assert.equal(unsaid.error.code, "bad_response");
+    assert.equal(unsaid.error.message, "Your PC didn't say how much it has.");
+
+    const lost = settled(sendUploadChunk(target, 4, chunk, () => {}, new AbortController().signal));
+    FakeXhr.current?.fail();
+    await flush();
+    assert.ok(lost.error instanceof RequestError);
+    assert.equal(lost.error.source, "store");
+    assert.equal(lost.error.code, "network");
+
+    FakeXhr.current = null;
+    const controller = new AbortController();
+    controller.abort();
+    const cancelled = settled(sendUploadChunk(target, 4, chunk, () => {}, controller.signal));
+    await flush();
+    assert.ok(cancelled.error instanceof DOMException);
+    assert.equal(cancelled.error.name, "AbortError");
+    assert.equal(FakeXhr.current, null, "a cancelled chunk sends nothing");
+  }),
+);
+
 /** A fetch that never answers; aborting it rejects the way browsers do, with a plain AbortError. */
 const silentFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
   new Promise((_resolve, reject) => {
     init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted.", "AbortError")));
   })) as typeof fetch;
+
+/** A fetch whose answer starts but whose bytes never come; aborting it errors the body, as browsers do. */
+const stalledBodyFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+  Promise.resolve(
+    new Response(
+      new ReadableStream({
+        start: (stream) =>
+          init?.signal?.addEventListener("abort", () => stream.error(new DOMException("Aborted.", "AbortError"))),
+      }),
+      { status: 206 },
+    ),
+  )) as typeof fetch;
 
 test("a HEAD with no answer counts as no answer after its time limit; a cancel stays a cancel", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -149,13 +222,6 @@ test("a HEAD with no answer counts as no answer after its time limit; a cancel s
 
 test("blob info with no answer counts as no answer after its time limit; a cancel stays a cancel", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const view: ViewGrantResponse = {
-    assetId: uuid(),
-    blobId: BLOB_ID,
-    storeUrl: "http://127.0.0.1:4312",
-    grant: "view-grant",
-    expiresAt: "2026-12-17T10:30:00.000Z",
-  };
   const result = settled(fetchBlobInfo(view, undefined, silentFetch));
   t.mock.timers.tick(BLOB_INFO_TIMEOUT_MS - 1);
   await flush();
@@ -172,6 +238,30 @@ test("blob info with no answer counts as no answer after its time limit; a cance
   await flush();
   assert.ok(cancelled.error instanceof DOMException);
   assert.equal(cancelled.error.name, "AbortError");
+});
+
+test("a rendition read with no answer counts as no answer after its time limit; a cancel stays a cancel", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const fetcher of [silentFetch, stalledBodyFetch]) {
+    const result = settled(readRenditionAt(view, "original", 0, undefined, fetcher));
+    t.mock.timers.tick(BLOB_INFO_TIMEOUT_MS - 1);
+    await flush();
+    assert.equal(result.done, false);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.ok(result.error instanceof RequestError);
+    assert.equal(result.error.source, "store");
+    assert.equal(result.error.code, "network");
+    assert.equal(result.error.message, "No answer from your PC.");
+
+    const controller = new AbortController();
+    const cancelled = settled(readRenditionAt(view, "original", 0, controller.signal, fetcher));
+    await flush();
+    controller.abort();
+    await flush();
+    assert.ok(cancelled.error instanceof DOMException);
+    assert.equal(cancelled.error.name, "AbortError");
+  }
 });
 
 test("a complete with no answer counts as no answer after its time limit, so it is asked again", async (t) => {
@@ -203,4 +293,28 @@ test("a complete with no answer counts as no answer after its time limit, so it 
 
   answer = true;
   assert.equal(await transport.complete(target.uploadId, new AbortController().signal), done);
+});
+
+test("cancelling during a backoff wait stops it at once; otherwise it waits the whole time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const controller = new AbortController();
+  const waiting = settled(abortableSleep(60_000, controller.signal));
+  controller.abort();
+  await flush();
+  assert.ok(waiting.error instanceof DOMException);
+  assert.equal(waiting.error.name, "AbortError");
+
+  const already = settled(abortableSleep(60_000, controller.signal));
+  await flush();
+  assert.ok(already.error instanceof DOMException);
+  assert.equal(already.error.name, "AbortError");
+
+  const full = settled(abortableSleep(60_000, new AbortController().signal));
+  t.mock.timers.tick(59_999);
+  await flush();
+  assert.equal(full.done, false);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(full.done, true);
+  assert.equal(full.error, undefined);
 });
