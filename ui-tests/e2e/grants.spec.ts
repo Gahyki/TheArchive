@@ -1,53 +1,49 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { APIRequestContext, APIResponse } from "@playwright/test";
-import { ViewGrantResponse } from "../../web/src/contract/assets.ts";
+import type { APIResponse } from "@playwright/test";
 import { storeUrl, webUrl } from "../ports.ts";
 import { apiKey, otherKey, VIEW_TTL_SECONDS, viewGrant } from "./grants.ts";
-import { apiHeaders, expect, expectNoLeak, fileList, fixture, newFolder, test, uniqueName, upload } from "./support.ts";
+import {
+  checked,
+  expect,
+  expectInCi,
+  fileList,
+  fixture,
+  leakNeedles,
+  needs,
+  newFolder,
+  test,
+  uniqueName,
+  upload,
+  viewOfOnlyFile,
+} from "./support.ts";
 
 // The store checks every grant itself: one signed with another key, or one past its time, gets the
 // same generic 401 as any refusal, and no answer, right or wrong, says where the store keeps files.
 
-async function text(answer: APIResponse): Promise<string> {
-  const headers = Object.entries(answer.headers())
-    .map(([name, value]) => `${name}: ${value}`)
-    .join("\n");
-  return `${answer.status()}\n${headers}\n${(await answer.body()).toString("latin1")}`;
-}
-
-async function refused(answer: APIResponse, message: string, what: string) {
-  expect(answer.status(), what).toBe(401);
-  expect(await answer.json(), what).toEqual({ error: { code: "grant_refused", message } });
-  expectNoLeak(await text(answer), what);
-}
-
-/** The view grant the api gives the signed-in owner for the only file in the open folder. */
-async function viewOfOnlyFile(request: APIRequestContext, folderId: string): Promise<ViewGrantResponse> {
-  const listing = await (await request.get(`/api/folders/${folderId}/assets`)).json();
-  const assetId = listing.assets[0].id as string;
-  return ViewGrantResponse.parse(await (await request.post(`/api/assets/${assetId}/view`, { headers: apiHeaders() })).json());
+async function refused(answer: Promise<APIResponse>, message: string, what: string) {
+  const got = await checked(answer, what);
+  expect(got.status(), what).toBe(401);
+  expect(await got.json(), what).toEqual({ error: { code: "grant_refused", message } });
 }
 
 test("grants the api never gave are refused: another key, or past their time", async ({ watched: page, request }) => {
   const key = apiKey();
-  test.skip(key === null, "needs ARCHIVE_GRANT_PRIVATE_KEY (scripts/ui.sh exports it)");
-  await newFolder(page, uniqueName("Grants"));
+  needs(key !== null, "the api's grant key (scripts/ui.sh exports ARCHIVE_GRANT_PRIVATE_KEY)");
+  const folderId = await newFolder(page, uniqueName("Grants"));
   await upload(page, [await fixture("one-page.pdf", "application/pdf", "statement.pdf")]);
-  const folderId = new URL(page.url()).searchParams.get("folder") ?? "";
   const view = await viewOfOnlyFile(page.request, folderId);
   const original = (grant: string) => `${storeUrl}/blobs/${view.blobId}/original?grant=${encodeURIComponent(grant)}`;
   const claims = { assetId: view.assetId, blobId: view.blobId, filename: "statement.pdf" };
 
-  const good = await request.get(original(view.grant));
+  const good = await checked(request.get(original(view.grant)), "a good grant");
   expect(good.status()).toBe(200);
-  expectNoLeak(await text(good), "a good grant");
-  const ours = await request.get(original(viewGrant(key ?? otherKey(), claims)));
+  const ours = await checked(request.get(original(viewGrant(key ?? otherKey(), claims))), "a grant made here");
   expect(ours.status(), "a grant made here with the api's key is a real one").toBe(200);
 
-  await refused(await request.get(original(viewGrant(otherKey(), claims))), "This grant is not valid.", "another key");
+  await refused(request.get(original(viewGrant(otherKey(), claims))), "This grant is not valid.", "another key");
   const longAgo = Math.floor(Date.now() / 1000) - VIEW_TTL_SECONDS - 3600;
   await refused(
-    await request.get(original(viewGrant(key ?? otherKey(), claims, longAgo))),
+    request.get(original(viewGrant(key ?? otherKey(), claims, longAgo))),
     "This grant has expired. Ask the app for a new one.",
     "expired",
   );
@@ -55,9 +51,9 @@ test("grants the api never gave are refused: another key, or past their time", a
   const swapped = JSON.parse(Buffer.from(payload ?? "", "base64url").toString());
   swapped.blobId = randomBytes(16).toString("hex");
   const tampered = `${header}.${Buffer.from(JSON.stringify(swapped)).toString("base64url")}.${view.grant.split(".")[2]}`;
-  await refused(await request.get(original(tampered)), "This grant is not valid.", "a changed payload");
+  await refused(request.get(original(tampered)), "This grant is not valid.", "a changed payload");
   await refused(
-    await request.get(`${storeUrl}/blobs/${view.blobId}`, { headers: { authorization: `Bearer ${viewGrant(otherKey(), claims)}` } }),
+    request.get(`${storeUrl}/blobs/${view.blobId}`, { headers: { authorization: `Bearer ${viewGrant(otherKey(), claims)}` } }),
     "This grant is not valid.",
     "blob info with another key",
   );
@@ -68,6 +64,7 @@ test("grants the api never gave are refused: another key, or past their time", a
 
 test("the store's error answers never name its data dir", async ({ request }) => {
   const key = apiKey();
+  expectInCi(key !== null, "the api's grant key");
   const missing = randomBytes(16).toString("hex");
   const grant = key ? viewGrant(key, { assetId: randomUUID(), blobId: missing, filename: "x.pdf" }) : "x.y.z";
   const attempts: [string, string, Record<string, string>][] = [
@@ -83,11 +80,24 @@ test("the store's error answers never name its data dir", async ({ request }) =>
     ["GET", "/nothing-here", { origin: webUrl }],
   ];
   for (const [method, path, headers] of attempts) {
-    const answer = await request.fetch(`${storeUrl}${path}`, { method, headers });
+    const answer = await checked(request.fetch(`${storeUrl}${path}`, { method, headers }), `${method} ${path}`);
     expect(answer.status(), `${method} ${path}`).toBeGreaterThanOrEqual(400);
-    expectNoLeak(await text(answer), `${method} ${path}`);
     expect(answer.headers().server, `${method} ${path} names the server`).toBeUndefined();
   }
-  const health = await request.get(`${storeUrl}/health`);
+  const health = await checked(request.get(`${storeUrl}/health`), "the store's health");
   expect(await health.text()).toBe('{"status":"ok"}');
+});
+
+test("an answer a spec asked for itself fails the leak check when its headers or body name the store's data dir", async () => {
+  const [dir = ""] = leakNeedles();
+  expect(dir, "ARCHIVE_STORE_DATA_DIR must name the e2e store's data dir").not.toBe("");
+  const answer = (headers: Record<string, string>, body: string) => ({
+    status: () => 404,
+    headers: () => headers,
+    body: async () => Buffer.from(body),
+  });
+  const clean = answer({ "content-type": "application/json" }, '{"error":{"code":"not_found","message":"Not found."}}');
+  expect(await checked(clean, "a clean answer")).toBe(clean);
+  await expect(checked(answer({}, `{"error":{"message":"${dir} is full"}}`), "a body")).rejects.toThrow("a body names the store's data dir");
+  await expect(checked(answer({ "x-where": dir }, "{}"), "a header")).rejects.toThrow("a header names the store's data dir");
 });

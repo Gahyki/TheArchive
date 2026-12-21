@@ -24,6 +24,7 @@ import archive.openapi.RequestCheck
 import archive.openapi.SpecResponse
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.test.context.TestPropertySource
 import java.time.Duration
@@ -113,6 +114,7 @@ class UploadsHttpTest : MetadataHttpTest() {
         assertEquals(store.publicUrl, started.storeUrl)
         assertEquals(UploadLimits.CHUNK_BYTES, started.chunkBytes)
         assertEquals(Duration.ofSeconds(UploadLimits.RECORD_TTL_SECONDS), Duration.between(started.upload.createdAt, started.upload.expiresAt))
+        assertEquals(clock.instant().plus(Duration.ofHours(1)), started.grantExpiresAt, "the grant's own hour, not the record's day")
         assertEquals(GrantRequest.Upload(TestAccounts.PREMIUM.sub, started.upload.id, folderId, 4321, AcceptedMime.HEIC), grants.last())
     }
 
@@ -133,9 +135,13 @@ class UploadsHttpTest : MetadataHttpTest() {
         }
         assertEquals(400, premium.post("/api/uploads", body(0), RequestCheck.INVALID).status)
         assertEquals(400, premium.post("/api/uploads", body(10, name = "../x.mp4"), RequestCheck.INVALID).status)
-        for (visibility in listOf(Visibility.PRIVATE, Visibility.SHARED)) {
-            val hidden = insertTierFolder(TestAccounts.OTHER_PREMIUM.sub, visibility)
-            assertEquals(404, premium.post("/api/uploads", body(10, folder = hidden)).status, visibility.wire)
+        val hidden = listOf(Visibility.PRIVATE, Visibility.SHARED).map { visibility ->
+            premium.post("/api/uploads", body(10, folder = insertTierFolder(TestAccounts.OTHER_PREMIUM.sub, visibility)))
+        }
+        val missing = premium.post("/api/uploads", body(10, folder = UUID.fromString("00000000-0000-4000-8000-00000000abcd")))
+        for (answer in hidden + missing) {
+            assertEquals(404, answer.status, answer.toString())
+            assertEquals("That folder doesn't exist.", message(answer), "a folder out of reach answers as one that doesn't exist")
         }
         assertEquals(403, member.post("/api/uploads", body(10)).status)
     }
@@ -394,6 +400,13 @@ class UploadsHttpTest : MetadataHttpTest() {
         assertEquals(409, complete(started.upload.id).status)
         start()
         assertNull(uploadRow(started.upload.id), "a new upload clears the account's expired ones")
+
+        val done = start()
+        store.completions[done.upload.id.toString()] = blobInfo(size = 1000)
+        assertEquals(201, complete(done.upload.id).status)
+        val finished = premium.post("/api/uploads/${done.upload.id}/grant")
+        assertEquals(409, finished.status)
+        assertEquals("This upload is already finished.", message(finished))
     }
 
     @Test
@@ -481,14 +494,21 @@ class UploadsHttpTest : MetadataHttpTest() {
         assertEquals(listOf(catchUp), store.timeoutsOf("delete $blobId"))
     }
 
-    @Test
-    fun `a search the store answers with 'nothing filed' ends, and a refusal keeps it`() {
-        val partial = start()
-        store.completeErrors[partial.upload.id.toString()] = storeError(409, ErrorCode.CONFLICT, "Not all bytes yet.")
-        assertEquals(409, complete(partial.upload.id).status)
-        assertEquals(204, premium.delete("/api/uploads/${partial.upload.id}").status)
+    @ParameterizedTest
+    @CsvSource("NOT_FOUND, 404", "CONFLICT, 409", "UNSUPPORTED_TYPE, 415", "PAYLOAD_TOO_LARGE, 413", "QUOTA_EXCEEDED, 507")
+    fun `the search for a cancelled upload's blob ends when the store says it filed none`(code: ErrorCode, status: Int) {
+        val started = start()
+        store.completeErrors[started.upload.id.toString()] = storeError(status, code)
+        complete(started.upload.id)
+        val asked = store.callsTo("complete ${started.upload.id}").size
+        assertEquals(204, premium.delete("/api/uploads/${started.upload.id}").status)
+        assertEquals(asked + 1, store.callsTo("complete ${started.upload.id}").size, "the cancel asks the store once")
         assertEquals(emptyList(), reclaims())
+        assertEquals(0, count("select 1 from blob_deletions"))
+    }
 
+    @Test
+    fun `a search stays queued when the store fails or doesn't have the route`() {
         val broken = start()
         store.completeErrors[broken.upload.id.toString()] = storeError(500, ErrorCode.INTERNAL)
         assertEquals(502, complete(broken.upload.id).status)

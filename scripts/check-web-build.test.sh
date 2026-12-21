@@ -50,11 +50,34 @@ expect fail "a temp path" "const f=\"/$t/build-1/x.js\";"
 expect fail "a Windows drive path" "const f=\"${c}:\\\\builds\\\\app\\\\x.js\";"
 expect fail "a Windows drive path, forward slashes" "const f=\"${c}:/$u/someone/x.js\";"
 expect fail "a Windows home path without a drive" "const f=\"\\\\$u\\\\someone\\\\x.js\";"
+expect fail "an upper-case file URL" "const u=\"FILE:///$h-x/y.js\";"
+for top in mnt opt srv media Volumes var/folders; do
+  expect fail "a /$top path" "const f=\"/$top/archive/x.js\";"
+done
+
+# The top folder of the home dir, where it isn't one every system has, names this machine too.
+root="archroot$$"
+HOME="/$root/someone" expect fail "another folder under the home dir's top folder" "const f=\"/$root/other/x.js\";"
+
+# From a linked worktree, the main clone is a path on this machine too. A git in front of the
+# real one says the main clone is under a top folder no other rule knows.
+mkdir -p "$work/shim"
+printf '#!/usr/bin/env bash\nif [ "${*: -1}" = --git-common-dir ]; then\n  echo "%s"\nelse\n  exec "%s" "$@"\nfi\n' \
+  "/$root/someone/archive/.git" "$(command -v git)" > "$work/shim/git"
+chmod +x "$work/shim/git"
+PATH="$work/shim:$PATH" expect fail "the main clone of a linked worktree" "const f=\"/$root/someone/archive/web/src/main.tsx\";"
 
 count=$((count + 1))
 bash "$check" "$work/missing" > /dev/null 2>&1
 if [ $? -ne 2 ]; then
   echo "FAIL: a missing dist dir is a usage error"
+  failures=$((failures + 1))
+fi
+count=$((count + 1))
+mkdir -p "$work/empty/assets"
+bash "$check" "$work/empty" > /dev/null 2>&1 < /dev/null
+if [ $? -ne 2 ]; then
+  echo "FAIL: an empty dist dir is a usage error"
   failures=$((failures + 1))
 fi
 

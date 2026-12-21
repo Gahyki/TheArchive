@@ -3,7 +3,9 @@ package archive.store
 import archive.store.contract.AcceptedMime
 import archive.store.derivatives.CancelToken
 import archive.store.derivatives.CancelledException
+import archive.store.derivatives.FfmpegException
 import archive.store.derivatives.FfmpegTranscoder
+import archive.store.derivatives.PosterOptions
 import archive.store.derivatives.Processes
 import archive.store.disk.AudioPlan
 import archive.store.disk.DisplayPlan
@@ -22,7 +24,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** How the store runs ffmpeg, with shell scripts standing in for it: an empty environment, the time limit, and cancel. */
+/** How the store runs ffmpeg, with shell scripts standing in for it: an empty environment, the time limit, cancel and a copy left empty. */
 class ProcessesTest {
     private val dir = Files.createTempDirectory("archive-processes-test-")
 
@@ -69,6 +71,31 @@ class ProcessesTest {
         repeat(100) { if (alive(self) || alive(child)) Thread.sleep(10) }
         assertFalse(alive(self), "the script was killed")
         assertFalse(alive(child), "and the process it started")
+    }
+
+    @Test
+    fun `an ffmpeg that exits 0 and writes nothing, or an empty file, is a failed copy`() {
+        val input = Files.write(dir.resolve("input.mov"), ByteArray(64))
+        val photo = Files.write(dir.resolve("input.heic"), ByteArray(64))
+        val plan = DisplayPlan.ffmpeg(FfmpegPlan(VideoPlan.H264, AudioPlan.NONE, OutputFormat.MP4))
+        val nothing = script("ffmpeg", "exit 0\n")
+        // The output is the last argument, as file:<path>.
+        val empty = script("ffmpeg-empty", "for last; do :; done\n: > \"\${last#file:}\"\n")
+        for (ffmpeg in listOf(nothing, empty)) {
+            val transcoder = FfmpegTranscoder(ffmpeg, "test")
+            val display = dir.resolve("${ffmpeg.fileName}.mp4")
+            val photoDisplay = dir.resolve("${ffmpeg.fileName}-display.jpg")
+            val poster = dir.resolve("${ffmpeg.fileName}.jpg")
+            val failures = listOf(
+                assertFailsWith<FfmpegException> { transcoder.makeDisplay(input, AcceptedMime.QUICKTIME, display, plan, 1_000_000, CancelToken()) },
+                assertFailsWith<FfmpegException> {
+                    transcoder.makeDisplay(photo, AcceptedMime.HEIC, photoDisplay, DisplayPlan.HEIC_TO_JPEG, 1_000_000, CancelToken())
+                },
+                assertFailsWith<FfmpegException> { transcoder.makePoster(input, poster, PosterOptions(AcceptedMime.QUICKTIME, null, null), CancelToken()) },
+            )
+            assertEquals(List(3) { "ffmpeg wrote an empty file." }, failures.map { it.message }, "${ffmpeg.fileName}")
+            assertEquals(List(3) { ffmpeg == empty }, listOf(display, photoDisplay, poster).map { Files.exists(it) }, "${ffmpeg.fileName}")
+        }
     }
 
     @Test

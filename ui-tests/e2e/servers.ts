@@ -13,8 +13,11 @@ async function answers(url: string): Promise<boolean> {
   }
 }
 
+/** How long an extra api or web gets to start. */
+export const EXTRA_START_MS = 90_000;
+
 async function waitFor(url: string, child: ChildProcess, output: string[]): Promise<void> {
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + EXTRA_START_MS;
   // Its own server, not one left on the port: a child that exited (port in use) fails the wait.
   while (!(await answers(url)) || child.exitCode !== null) {
     if (child.exitCode !== null || Date.now() > deadline) {

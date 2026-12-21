@@ -1,5 +1,5 @@
 import { storeUrl } from "../ports.ts";
-import { expect, expectNoLeak, test } from "./support.ts";
+import { checked, expect, test } from "./support.ts";
 
 // Real Kotlin api and store, no mocks (the e2e project, signed in as its owner): the shell of the app.
 test("the landing page loads under the strict CSP, and the PC status shows", async ({ watched: page }) => {
@@ -28,13 +28,11 @@ test("the landing page loads under the strict CSP, and the PC status shows", asy
 });
 
 test("the api answers through the app's /api proxy, and the store answers health", async ({ watched: page, request }) => {
-  const api = await page.request.get("/api/health");
+  const api = await checked(page.request.get("/api/health"), "the api's health");
   expect(api.status()).toBe(200);
   expect(await api.json()).toEqual({ status: "ok" });
-  expectNoLeak(`${JSON.stringify(api.headers())}\n${await api.text()}`, "the api's health");
 
-  const store = await request.get(`${storeUrl}/health`);
+  const store = await checked(request.get(`${storeUrl}/health`), "the store's health");
   expect(store.status()).toBe(200);
   expect(store.headers()["content-security-policy"]).toContain("sandbox");
-  expectNoLeak(`${JSON.stringify(store.headers())}\n${await store.text()}`, "the store's health");
 });

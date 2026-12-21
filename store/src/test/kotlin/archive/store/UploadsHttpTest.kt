@@ -10,7 +10,10 @@ import archive.store.contract.AssetKind
 import archive.store.contract.DerivativeState
 import archive.store.contract.PartialDate
 import archive.store.contract.RenditionInfo
+import archive.store.contract.RenditionName
+import archive.store.contract.Renditions
 import archive.store.disk.Durable
+import archive.store.disk.Syncs
 import archive.store.http.StoreException
 import archive.store.service.Chunk
 import archive.store.service.DiskSpace
@@ -25,9 +28,11 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -324,6 +329,41 @@ class UploadsHttpTest {
     }
 
     @Test
+    fun `an MP3 with a small ID3 tag is taken at the first chunk, and an ID3 tag over HTML is refused there`() {
+        val song = Media.mp3(id3 = true)
+        for (chunkBytes in listOf(song.size, 4200)) {
+            val response = store.complete(store.upload(song, AcceptedMime.MP3, chunkBytes = chunkBytes))
+            assertEquals(200, response.status, "chunks of $chunkBytes: $response")
+            assertEquals(AcceptedMime.MP3, TestStore.blobInfo(response).mime)
+        }
+        val tag = Media.mp3(frames = 0, id3 = true)
+        assertEquals(AcceptedMime.MP3, TestStore.blobInfo(store.complete(store.upload(Media.concat(tag, song), AcceptedMime.MP3))).mime, "two tags")
+
+        val page = Media.concat(tag, Media.HTML, ByteArray(5000) { ' '.code.toByte() })
+        for (chunkBytes in listOf(page.size, 4200)) {
+            val upload = start(page, AcceptedMime.MP3)
+            val refused = store.sendChunk(upload.uploadId, upload.token, 0, page.copyOf(chunkBytes))
+            assertEquals(415, refused.status, "a first chunk of $chunkBytes: $refused")
+            assertEquals("This type of file isn't accepted.", refused.json().path("error").path("message").asString())
+            assertEquals(listOf("upload.json"), store.names("uploads/${upload.uploadId}"), "its bytes are gone")
+        }
+    }
+
+    @Test
+    fun `an AAC recording completes as AAC, declared as AAC or M4A, and keeps its original with no copy`() {
+        val recording = Media.adts(800)
+        for (declared in listOf(AcceptedMime.AAC, AcceptedMime.M4A)) {
+            val info = TestStore.blobInfo(store.complete(store.upload(recording, declared)))
+            assertEquals(AssetKind.AUDIO to AcceptedMime.AAC, info.kind to info.mime, declared.wire)
+            assertEquals(DerivativeState.NOT_NEEDED, info.derivative, declared.wire)
+            assertEquals(Renditions(RenditionInfo("audio/aac", recording.size.toLong())), info.renditions, declared.wire)
+            val original = store.rendition(info.blobId, RenditionName.ORIGINAL)
+            assertEquals("audio/aac", original.header("Content-Type"))
+            assertContentEquals(recording, original.body)
+        }
+    }
+
+    @Test
     fun `a PNG sent as a JPEG is taken as the PNG it is`() {
         val info = TestStore.blobInfo(store.complete(store.upload(Media.png(), AcceptedMime.JPEG)))
         assertEquals(AcceptedMime.PNG, info.mime)
@@ -358,6 +398,16 @@ class UploadsHttpTest {
         assertEquals(409, store.abort(upload.uploadId, upload.token).status)
         assertEquals(409, store.sendChunk(upload.uploadId, upload.token, bytes.size.toLong(), "x".toByteArray()).status)
         assertEquals(bytes.size.toString(), store.head(upload.uploadId, upload.token).header("Upload-Offset"))
+    }
+
+    @Test
+    fun `aborting an upload that never sent a chunk is a 204 and makes nothing`() {
+        val bytes = Media.pdf()
+        val upload = start(bytes, AcceptedMime.PDF)
+        assertEquals(204, store.abort(upload.uploadId, upload.token).status)
+        assertFalse(upload.uploadId in store.names("uploads"))
+        assertEquals(204, store.sendChunk(upload.uploadId, upload.token, 0, bytes).status, "it can still start")
+        assertEquals(204, store.abort(upload.uploadId, upload.token).status)
     }
 
     @Test
@@ -448,6 +498,48 @@ class UploadsHttpTest {
         assertEquals("store_unavailable", response.errorCode())
         assertTrue("Writing an upload chunk failed." in output.out, "the reason is in the store's log")
         assertEquals("10000", store.head(upload.uploadId, upload.token).header("Upload-Offset"))
+    }
+
+    @Test
+    fun `a first chunk the disk can't take gives its room back, and the same upload can start again`() {
+        var failFlushes = false
+        val syncs = object : Syncs {
+            override fun file(path: Path) {
+                if (failFlushes) {
+                    throw IOException("Input/output error")
+                }
+                Syncs.Disk.file(path)
+            }
+
+            override fun dir(path: Path) = Syncs.Disk.dir(path)
+        }
+        TestStore.start(TestStore.Options(syncs = syncs)).use { faulty ->
+            val uploads = faulty.dir.resolve("uploads")
+            // A file where uploads/ was, so the upload's folder can't be made; then a flush that fails, so its record can't be written.
+            val faults = listOf<Pair<String, (Boolean) -> Unit>>(
+                "its folder" to { on ->
+                    Files.delete(uploads)
+                    if (on) Files.createFile(uploads) else Files.createDirectory(uploads)
+                },
+                "its record" to { on -> failFlushes = on },
+            )
+            for ((what, fault) in faults) {
+                val bytes = Media.pdf(what)
+                val upload = start(bytes, AcceptedMime.PDF)
+                val before = faulty.store.usedBytes()
+                fault(true)
+                val failed = try {
+                    faulty.sendChunk(upload.uploadId, upload.token, 0, bytes)
+                } finally {
+                    fault(false)
+                }
+                assertTrue(failed.status >= 500, "$what: the store's fault, not the browser's: $failed")
+                assertEquals(before, faulty.store.usedBytes(), "$what: the room it took is given back")
+                assertEquals(emptyList(), faulty.names("uploads"), "$what: nothing is left of it")
+                assertEquals(204, faulty.sendChunk(upload.uploadId, upload.token, 0, bytes).status, "$what: the same upload starts again")
+                assertEquals(204, faulty.abort(upload.uploadId, upload.token).status)
+            }
+        }
     }
 
     @Test

@@ -3,6 +3,7 @@ import { expect, test } from "./fixtures.ts";
 import { owner, premium, publicRoot } from "./mock/archive.ts";
 
 const list = (page: Page) => page.getByRole("list", { name: "Folders and files" });
+const announced = (page: Page) => page.locator('[aria-live="polite"]');
 
 async function select(page: Page, name: string) {
   await list(page).getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).click();
@@ -24,6 +25,7 @@ test("a new folder goes in the open folder, with its visibility", async ({ page,
   await dialog.getByRole("button", { name: "Make folder" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(list(page).getByRole("link", { name: /Trips/ })).toBeVisible();
+  await expect(announced(page)).toHaveText("Made folder Trips.");
   expect(archive.bodies.find((entry) => entry.route === "createFolder")?.body).toEqual({
     parentId: publicRoot.id,
     name: "Trips",
@@ -54,6 +56,7 @@ test("a file can be renamed, moved and deleted by its uploader", async ({ page, 
   await expect(rename).toHaveCount(0);
   details = page.getByRole("complementary", { name: "sunset.jpg" });
   await expect(details).toBeVisible();
+  await expect(announced(page)).toHaveText("Renamed to sunset.jpg.");
 
   await details.getByRole("button", { name: "Move" }).click();
   const move = page.getByRole("dialog", { name: "Move sunset.jpg" });
@@ -63,6 +66,7 @@ test("a file can be renamed, moved and deleted by its uploader", async ({ page, 
   await expect(move).toHaveCount(0);
   await expect(list(page).getByRole("button", { name: /sunset\.jpg/ })).toHaveCount(0);
   await expect(list(page).getByRole("button", { name: /other\.jpg/ })).toBeFocused();
+  await expect(announced(page)).toHaveText("Moved sunset.jpg.");
   expect(archive.bodies.find((entry) => entry.route === "updateAsset" && "folderId" in (entry.body as object))?.body).toEqual({
     folderId: trips.id,
   });
@@ -76,6 +80,83 @@ test("a file can be renamed, moved and deleted by its uploader", async ({ page, 
   await expect(list(page).getByRole("button")).toHaveCount(0);
   await expect(list(page).getByRole("link", { name: /Trips/ })).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeFocused();
+  await expect(announced(page)).toHaveText("Deleted other.jpg.");
+});
+
+test("Move lists the other folders in path order, asks for a choice, and says when there is nowhere to go", async ({ page, archive }) => {
+  archive.folder("Cyprus");
+  const art = archive.folder("Art");
+  archive.folder("Bali");
+  archive.folder("Aegean", art.id);
+  archive.asset("beach.jpg");
+  await page.goto("/");
+
+  let details = await select(page, "beach.jpg");
+  await details.getByRole("button", { name: "Move" }).click();
+  const move = page.getByRole("dialog", { name: "Move beach.jpg" });
+  await expect(move.getByRole("radio")).toHaveCount(4);
+  await expect(move.locator("fieldset label")).toHaveText(["Public / Art", "Public / Art / Aegean", "Public / Bali", "Public / Cyprus"]);
+  await move.getByRole("button", { name: "Move" }).click();
+  await expect(move.getByRole("alert")).toHaveText("Choose a folder.");
+  await expect(move).toBeVisible();
+  await move.getByRole("radio", { name: "Public / Bali" }).check();
+  await expect(move.getByRole("alert")).toHaveCount(0);
+  expect(archive.bodies.filter((entry) => entry.route === "updateAsset")).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(move).toHaveCount(0);
+
+  archive.folders = archive.folders.filter((folder) => folder.parentId === null);
+  await page.reload();
+  details = page.getByRole("complementary", { name: "beach.jpg" });
+  await details.getByRole("button", { name: "Move" }).click();
+  await expect(move.getByText("There's no other folder this can move to.")).toBeVisible();
+  await expect(move.getByRole("radio")).toHaveCount(0);
+  await expect(move.getByRole("button", { name: "Move" })).toBeDisabled();
+  expect(archive.bodies.filter((entry) => entry.route === "updateAsset")).toEqual([]);
+});
+
+test("Cancel and Esc change nothing and give the focus back; a rename of a file deleted meanwhile keeps the dialog", async ({
+  page,
+  archive,
+}) => {
+  archive.asset("beach.jpg");
+  await page.goto("/");
+  const details = await select(page, "beach.jpg");
+
+  const rename = details.getByRole("button", { name: "Rename" });
+  await rename.click();
+  const renameDialog = page.getByRole("dialog", { name: "Rename file" });
+  await renameDialog.getByLabel("File name").fill("sunset.jpg");
+  await renameDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(renameDialog).toHaveCount(0);
+  await expect(rename).toBeFocused();
+  await expect(details.getByRole("heading", { name: "beach.jpg" })).toBeVisible();
+
+  const move = details.getByRole("button", { name: "Move" });
+  await move.click();
+  await expect(page.getByRole("dialog", { name: "Move beach.jpg" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(move).toBeFocused();
+
+  const remove = details.getByRole("button", { name: "Delete" });
+  await remove.click();
+  const confirm = page.getByRole("dialog", { name: "Delete beach.jpg?" });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  await expect(list(page).getByRole("button", { name: /beach\.jpg/ })).toHaveCount(1);
+  expect(archive.bodies).toEqual([]);
+  expect(archive.count(/^api (PATCH|DELETE) /)).toBe(0);
+
+  archive.fail("PATCH", /^\/api\/assets\//, 404, "not_found", "That file doesn't exist.");
+  await rename.click();
+  await renameDialog.getByLabel("File name").fill("sunset.jpg");
+  await renameDialog.getByRole("button", { name: "Rename" }).click();
+  await expect(renameDialog.getByRole("alert")).toHaveText("That file doesn't exist.");
+  await expect(renameDialog.getByRole("button", { name: "Rename" })).toBeEnabled();
+  await expect(details.getByRole("heading", { name: "beach.jpg" })).toBeVisible();
+  expect(archive.count(/^api PATCH \/api\/assets\//)).toBe(1);
 });
 
 test("deleting a file puts focus on the next row", async ({ page, archive }) => {
@@ -88,7 +169,7 @@ test("deleting a file puts focus on the next row", async ({ page, archive }) => 
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(list(page).getByRole("button", { name: /c\.jpg/ })).toBeFocused();
-  await expect(page.locator('[aria-live="polite"]')).toHaveText("Deleted b.jpg.");
+  await expect(announced(page)).toHaveText("Deleted b.jpg.");
 });
 
 test("while a delete runs, Esc and Cancel don't pretend to stop it; a late answer leaves other dialogs alone", async ({ page, archive, isMobile }) => {
@@ -148,6 +229,7 @@ test("a folder can be renamed and moved; one with files can't be deleted", async
   await page.getByRole("dialog").getByLabel("Folder name").fill("Holidays");
   await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Holidays" })).toBeVisible();
+  await expect(announced(page)).toHaveText("Renamed the folder to Holidays.");
 
   await folderAction(page, isMobile, "Move folder");
   const move = page.getByRole("dialog", { name: "Move Holidays" });
@@ -155,6 +237,7 @@ test("a folder can be renamed and moved; one with files can't be deleted", async
   await move.getByRole("radio", { name: "Public / Art" }).check();
   await move.getByRole("button", { name: "Move" }).click();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveText("Public/Art/Holidays");
+  await expect(announced(page)).toHaveText("Moved Holidays.");
 
   await folderAction(page, isMobile, "Delete folder");
   const confirm = page.getByRole("dialog", { name: "Delete Holidays?" });
@@ -168,6 +251,7 @@ test("a folder can be renamed and moved; one with files can't be deleted", async
   await page.getByRole("dialog").getByRole("button", { name: "Delete folder" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
   await expect(list(page).getByRole("link", { name: /Empty/ })).toHaveCount(0);
+  await expect(announced(page)).toHaveText("Deleted Empty.");
 });
 
 test("premium accounts tag anything public but edit only what they uploaded", async ({ page, archive }) => {

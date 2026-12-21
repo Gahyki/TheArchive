@@ -15,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.nio.channels.FileChannel
+import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -197,6 +198,18 @@ class BlobsHttpTest {
         assertEquals(404, store.rendition(info.blobId, "info.json", token, check = RequestCheck.INVALID).status)
         assertEquals(404, store.rendition("A".repeat(32), "original", token, check = RequestCheck.INVALID).status)
         assertEquals(404, store.rendition("b".repeat(32), "original", TestGrants.view("b".repeat(32))).status, "no such blob")
+    }
+
+    @Test
+    fun `an original that is gone from disk is a 404, not a store fault`(output: CapturedOutput) {
+        val gone = store.put(Media.pdf("Gone"), AcceptedMime.PDF)
+        Files.delete(store.blobDir(gone.blobId).resolve("original"))
+        val from = output.all.length
+        val response = store.rendition(gone.blobId, "original", TestGrants.view(gone.blobId))
+        assertEquals(404, response.status)
+        assertEquals("not_found", response.errorCode())
+        assertEquals("No such blob.", response.json().path("error").path("message").asString())
+        assertFalse("Unhandled store error" in output.all.substring(from), output.all.substring(from))
     }
 
     @Test

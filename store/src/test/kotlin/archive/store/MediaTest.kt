@@ -84,6 +84,8 @@ class MediaTest {
             Triple("MP4 H.264", Media.movie(), AcceptedMime.MP4),
             Triple("MP4 HEVC, moov last", Media.movie(tracks = listOf(Track("vide", "hev1")), moovLast = true), AcceptedMime.MP4),
             Triple("MOV", Media.movie(brand = "qt", tracks = listOf(Track("vide", "hvc1"))), AcceptedMime.QUICKTIME),
+            Triple("old MOV, moov first", Media.movie(noFtyp = true), AcceptedMime.QUICKTIME),
+            Triple("old MOV, mdat first", Media.movie(noFtyp = true, moovLast = true), AcceptedMime.QUICKTIME),
             Triple("M4A", Media.movie(brand = "M4A", tracks = listOf(Track("soun", "mp4a"))), AcceptedMime.M4A),
             Triple("audio-only isom MP4", Media.movie(tracks = listOf(Track("soun", "mp4a"))), AcceptedMime.M4A),
             Triple("WebP", Media.webp(), AcceptedMime.WEBP),
@@ -124,12 +126,16 @@ class MediaTest {
     }
 
     @Test
-    fun `the first look - refuses known bad types at once, no kind yet for the MP4 family, an ID3 tag passes for now`() {
+    fun `the first look - refuses known bad types at once, no kind yet for the MP4 family, looks past a short ID3 tag, and a long one passes for now`() {
         assertFailsWith<UnsupportedFile> { Sniffer.sniffStart(Media.ZIP, complete = false) }
         assertFailsWith<UnsupportedFile> { Sniffer.sniffStart(ByteArray(5000) { 0x41 }, complete = false) }
         assertEquals(StartVerdict.Movie(quickTime = false), Sniffer.sniffStart(Media.movie().copyOf(4100), complete = false))
         assertEquals(StartVerdict.Movie(quickTime = true), Sniffer.sniffStart(Media.movie(brand = "qt").copyOf(200), complete = false))
+        assertEquals(StartVerdict.Movie(quickTime = true), Sniffer.sniffStart(Media.movie(noFtyp = true).copyOf(200), complete = false), "an old MOV")
         assertEquals(StartVerdict.Plain(AcceptedMime.PDF), Sniffer.sniffStart(Media.pdf().copyOf(20), complete = false))
+        assertEquals(StartVerdict.Plain(AcceptedMime.MP3), Sniffer.sniffStart(Media.mp3(id3 = true).copyOf(4100), complete = false))
+        val tagThenHtml = Media.concat(Media.mp3(frames = 0, id3 = true), Media.HTML, ByteArray(5000) { ' '.code.toByte() })
+        assertFailsWith<UnsupportedFile> { Sniffer.sniffStart(tagThenHtml.copyOf(4100), complete = false) }
         val bigTag = Media.mp3(id3 = true, id3PadBytes = 200_000)
         assertEquals(StartVerdict.Plain(AcceptedMime.MP3), Sniffer.sniffStart(bigTag.copyOf(4100), complete = false))
         assertFailsWith<UnsupportedFile> { Sniffer.sniffStart(Media.mp3(frames = 0, id3 = true), complete = true) }
@@ -182,6 +188,18 @@ class MediaTest {
         val png = Media.png(dateTimeOriginal = "2014:04:04 04:04:04", exifPadBytes = overCap)
         assertNull(CapturedOn.readPhoto(file(png), AcceptedMime.PNG).capturedOn, "nor a real eXIf chunk over 4 MiB")
         assertEquals(PartialDate(2014, 4, 4), CapturedOn.readPhoto(file(Media.png(dateTimeOriginal = "2014:04:04 04:04:04", exifPadBytes = 1000)), AcceptedMime.PNG).capturedOn)
+    }
+
+    @Test
+    fun `a JPEG's EXIF is read only from its first 16 MiB, in little memory`() {
+        val mib = 1024 * 1024
+        val near = Media.jpeg(dateTimeOriginal = "2011:11:11 11:11:11", padBytes = 15 * mib)
+        assertEquals(PartialDate(2011, 11, 11), CapturedOn.readPhoto(file(near), AcceptedMime.JPEG).capturedOn, "EXIF after 15 MiB")
+        val far = file(Media.jpeg(dateTimeOriginal = "2011:11:11 11:11:11", padBytes = 17 * mib))
+        var read: PhotoMetadata? = null
+        val allocated = allocatedBy { read = CapturedOn.readPhoto(far, AcceptedMime.JPEG) }
+        assertEquals(PhotoMetadata.NONE, read)
+        assertTrue(allocated < 8L * mib, "allocated $allocated bytes")
     }
 
     @Test
@@ -390,6 +408,10 @@ class MediaTest {
         assertEquals("jpeg_pipe", photo.after("-f"))
         assertContains(photo, "-noautorotate")
         assertTrue(photo.after("-vf").startsWith("transpose=1,scale="), photo.after("-vf"))
+        val webp = FfmpegArgs.poster(input, output, PosterOptions(AcceptedMime.WEBP, null, null))
+        assertEquals("webp_pipe", webp.after("-f"))
+        assertContains(webp, "-noautorotate")
+        assertEquals("png_pipe", FfmpegArgs.poster(input, output, PosterOptions(AcceptedMime.PNG, null, null)).after("-f"))
     }
 
     @Test

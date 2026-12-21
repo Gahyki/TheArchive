@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
+import { owner } from "./mock/archive.ts";
 
 /**
  * Every visible piece of text against what is painted under it, by the WCAG
@@ -88,5 +89,74 @@ test("small text everywhere is readable: list, hints, details, tag editor, uploa
   await page.getByRole("button", { name: /notes\.pdf/ }).click();
   await page.getByRole("complementary", { name: "notes.pdf" }).getByRole("button", { name: "Edit tags" }).click();
   await expect(page.getByRole("form", { name: "Edit tags" })).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+});
+
+test("the signed-out, refused and didn't-load screens are readable", async ({ page, archive }) => {
+  archive.account = "signed-out";
+  await page.goto("/#sign-in=failed");
+  await expect(page.getByRole("alert")).toHaveText("Sign-in didn't work. Try again.");
+  expect(await lowContrast(page)).toEqual([]);
+
+  archive.account = "member";
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Archive is for premium accounts" })).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+
+  archive.account = owner;
+  archive.fail("GET", /^\/api\/me$/, 500, "internal", "Down.");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Archive didn't load" })).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+});
+
+test("dialogs are readable: a name error, and a delete to confirm", async ({ page, archive }) => {
+  archive.asset("beach.jpg");
+  await page.goto("/");
+  await page.getByRole("button", { name: "New folder" }).click();
+  const folder = page.getByRole("dialog", { name: "New folder in Public" });
+  await folder.getByLabel("Folder name").fill("a/b");
+  await folder.getByRole("button", { name: "Make folder" }).click();
+  await expect(folder.getByRole("alert")).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+  await folder.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: /beach\.jpg/ }).click();
+  await page.getByRole("complementary", { name: "beach.jpg" }).getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete beach.jpg?" })).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+});
+
+test("the viewer waiting for a copy is readable", async ({ page, archive }) => {
+  archive.asset("IMG_0002.HEIC", { mime: "image/heic" }, {
+    info: { derivative: "pending", renditions: { original: { mime: "image/heic", size: 10 } } },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /IMG_0002\.HEIC/ }).click();
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  const viewer = page.getByRole("dialog", { name: "IMG_0002.HEIC" });
+  await expect(viewer.getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+});
+
+test("open suggestions, an unavailable PC status and a breadcrumb two levels deep are readable", async ({ page, archive }) => {
+  await page.route("**/api/status", (route) => route.abort("connectionrefused"));
+  const trips = archive.folder("Trips");
+  const year = archive.folder("2010", trips.id);
+  archive.asset("tagged.jpg", { folderId: year.id, people: [archive.person("Ana"), archive.person("Anders")] });
+  archive.asset("plain.jpg", { folderId: year.id, uploadedAt: "2026-01-01T00:00:00.000Z" });
+  await page.goto(`/?folder=${year.id}`);
+  await expect(page.getByRole("status")).toHaveText("PC status unavailable");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveText("Public/Trips/2010");
+  expect(await lowContrast(page)).toEqual([]);
+
+  await page.getByRole("button", { name: /plain\.jpg/ }).click();
+  await page.getByRole("complementary", { name: "plain.jpg" }).getByRole("button", { name: "Edit tags" }).click();
+  const people = page.getByRole("combobox", { name: "People" });
+  await people.fill("an");
+  const suggestions = page.getByRole("listbox", { name: "Suggested people" }).getByRole("option");
+  await expect(suggestions).toHaveText(["Ana", "Anders"]);
+  await people.press("ArrowDown");
+  await expect(suggestions.first()).toHaveAttribute("aria-selected", "true");
   expect(await lowContrast(page)).toEqual([]);
 });

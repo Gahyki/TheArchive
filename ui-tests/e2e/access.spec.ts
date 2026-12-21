@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { PUBLIC_ROOT_FOLDER_ID } from "../../web/src/contract/folders.ts";
 import { memberApiPort, memberWebPort, signedOutApiPort, signedOutWebPort } from "../ports.ts";
-import { startExtraSite } from "./servers.ts";
-import { apiHeaders, expect, fileRows, newFolder, psql, test, uniqueName, uploadItem } from "./support.ts";
+import { EXTRA_START_MS, startExtraSite } from "./servers.ts";
+import { apiHeaders, checked, expect, fileRows, needs, newFolder, psql, test, uniqueName, uploadItem } from "./support.ts";
 
 const TIERS = [
   { visibility: "private", code: "private_folders_not_supported", message: "Private folders aren't supported yet." },
@@ -12,23 +12,23 @@ const TIERS = [
 for (const { visibility, code, message } of TIERS) {
   test(`making a ${visibility} folder is refused with a clear error, and nothing is made`, async ({ watched: page }) => {
     const name = uniqueName("Mine only");
-    const answer = await page.request.post("/api/folders", {
-      headers: apiHeaders(),
-      data: { parentId: PUBLIC_ROOT_FOLDER_ID, name, visibility },
-    });
+    const answer = await checked(
+      page.request.post("/api/folders", { headers: apiHeaders(), data: { parentId: PUBLIC_ROOT_FOLDER_ID, name, visibility } }),
+      `making a ${visibility} folder`,
+    );
     expect(answer.status()).toBe(422);
     expect(await answer.json()).toEqual({ error: { code, message } });
-    const folders = await (await page.request.get("/api/folders")).json();
+    const folders = await (await checked(page.request.get("/api/folders"), "the folders")).json();
     expect(JSON.stringify(folders)).not.toContain(name);
   });
 }
 
 test("state-changing calls without the app's Origin are refused", async ({ watched: page }) => {
   const data = { parentId: PUBLIC_ROOT_FOLDER_ID, name: uniqueName("Forged") };
-  const none = await page.request.post("/api/folders", { data });
+  const none = await checked(page.request.post("/api/folders", { data }), "no Origin");
   expect(none.status()).toBe(403);
   expect((await none.json()).error.code).toBe("origin_refused");
-  const other = await page.request.post("/api/folders", { headers: apiHeaders("http://127.0.0.1:1"), data });
+  const other = await checked(page.request.post("/api/folders", { headers: apiHeaders("http://127.0.0.1:1"), data }), "another Origin");
   expect(other.status()).toBe(403);
 });
 
@@ -42,21 +42,24 @@ for (const { visibility } of TIERS) {
       insert into assets (id, folder_id, blob_id, name, kind, mime, size, uploader_sub, uploader_email, derivative)
         values ('${assetId}', '${folderId}', '${randomBytes(16).toString("hex")}', 'secret.pdf', 'pdf', 'application/pdf', 100, '${ownerSub}', 'someone@example.com', 'not-needed');
     `);
-    test.skip(made === null, "needs the run's Postgres container (scripts/ui.sh sets ARCHIVE_E2E_PG_CONTAINER)");
+    needs(made !== null, "the run's Postgres container (scripts/ui.sh sets ARCHIVE_E2E_PG_CONTAINER)");
     try {
-      const folders = await (await page.request.get("/api/folders")).json();
+      const folders = await (await checked(page.request.get("/api/folders"), "the folders")).json();
       expect(JSON.stringify(folders)).not.toContain(folderId);
-      expect((await page.request.get(`/api/folders/${folderId}/assets`)).status()).toBe(404);
-      expect((await page.request.get(`/api/assets/${assetId}`)).status()).toBe(404);
-      expect((await page.request.post(`/api/assets/${assetId}/view`, { headers: apiHeaders() })).status()).toBe(404);
-      const upload = await page.request.post("/api/uploads", {
+      expect((await checked(page.request.get(`/api/folders/${folderId}/assets`), "their listing")).status()).toBe(404);
+      expect((await checked(page.request.get(`/api/assets/${assetId}`), "their file")).status()).toBe(404);
+      const view = page.request.post(`/api/assets/${assetId}/view`, { headers: apiHeaders() });
+      expect((await checked(view, "a view grant for their file")).status()).toBe(404);
+      const upload = page.request.post("/api/uploads", {
         headers: apiHeaders(),
         data: { folderId, name: "into theirs.pdf", size: 100, mime: "application/pdf" },
       });
-      expect(upload.status()).toBe(404);
+      expect((await checked(upload, "an upload into their folder")).status()).toBe(404);
 
       await page.goto(`/?folder=${folderId}`);
       await expect(page.getByRole("navigation", { name: "Folders" })).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveText("This folder isn't here. It may have been moved or deleted.");
+      await expect(page.getByRole("link", { name: "Go to Public" })).toBeVisible();
       await expect(page.getByText(`Their ${visibility} things`)).toHaveCount(0);
     } finally {
       psql(`delete from assets where id = '${assetId}'; delete from folders where id = '${folderId}';`);
@@ -65,6 +68,7 @@ for (const { visibility } of TIERS) {
 }
 
 test("a member sees why, gets no PC status, no folders and no grants", async ({ watched: page }) => {
+  test.setTimeout(test.info().timeout + 2 * EXTRA_START_MS);
   const member = await startExtraSite("member@example.com:member", memberApiPort, memberWebPort);
   try {
     const statusCalls: string[] = [];
@@ -76,16 +80,19 @@ test("a member sees why, gets no PC status, no folders and no grants", async ({ 
     await page.goto(member.webUrl);
     await expect(page.getByRole("heading", { name: "Archive is for premium accounts" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Folders" })).toHaveCount(0);
-    await page.waitForTimeout(500);
+    await page.waitForLoadState("networkidle");
     expect(statusCalls).toEqual([]);
     await expect(page.locator("[data-pc-state]")).toHaveCount(0);
 
-    expect((await page.request.get(`${member.webUrl}/api/status`)).status()).toBe(403);
-    expect((await page.request.get(`${member.webUrl}/api/folders`)).status()).toBe(403);
-    const upload = await page.request.post(`${member.webUrl}/api/uploads`, {
-      headers: apiHeaders(member.webUrl),
-      data: { folderId: PUBLIC_ROOT_FOLDER_ID, name: "a.pdf", size: 100, mime: "application/pdf" },
-    });
+    expect((await checked(page.request.get(`${member.webUrl}/api/status`), "a member's status")).status()).toBe(403);
+    expect((await checked(page.request.get(`${member.webUrl}/api/folders`), "a member's folders")).status()).toBe(403);
+    const upload = await checked(
+      page.request.post(`${member.webUrl}/api/uploads`, {
+        headers: apiHeaders(member.webUrl),
+        data: { folderId: PUBLIC_ROOT_FOLDER_ID, name: "a.pdf", size: 100, mime: "application/pdf" },
+      }),
+      "a member's upload",
+    );
     expect(upload.status()).toBe(403);
     expect((await upload.json()).error.code).toBe("forbidden");
   } finally {
@@ -94,6 +101,7 @@ test("a member sees why, gets no PC status, no folders and no grants", async ({ 
 });
 
 test("without local sign-in, nobody is signed in, and Sign in says it isn't set up", async ({ watched: page }) => {
+  test.setTimeout(test.info().timeout + 2 * EXTRA_START_MS);
   const signedOut = await startExtraSite("", signedOutApiPort, signedOutWebPort);
   try {
     await page.goto(signedOut.webUrl);
@@ -101,9 +109,10 @@ test("without local sign-in, nobody is signed in, and Sign in says it isn't set 
     await page.getByRole("link", { name: "Sign in" }).click();
     await expect(page.getByRole("alert")).toHaveText("Sign-in isn't set up yet.");
     await expect(page).toHaveURL(`${signedOut.webUrl}/`);
-    expect((await page.request.get(`${signedOut.webUrl}/api/status`)).status()).toBe(401);
-    expect((await page.request.get(`${signedOut.webUrl}/api/folders`)).status()).toBe(401);
-    expect((await page.request.get(`${signedOut.webUrl}/api/me`)).status()).toBe(401);
+    for (const path of ["/api/status", "/api/folders", "/api/me"]) {
+      const answer = await checked(page.request.get(`${signedOut.webUrl}${path}`), `${path} signed out`);
+      expect(answer.status(), path).toBe(401);
+    }
   } finally {
     await signedOut.stop();
   }

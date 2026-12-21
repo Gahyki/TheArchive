@@ -1,5 +1,15 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 import { premium } from "./mock/archive.ts";
+
+/** What can still take focus or be read outside the details while they cover the page. */
+function exposedBehind(page: Page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("a, button, input, select, h1, h2, [role='status']"))
+      .filter((element) => !element.closest("aside") && !element.closest("[inert]"))
+      .map((element) => `${element.tagName} ${element.textContent?.trim().slice(0, 30)}`),
+  );
+}
 
 test("selecting a file shows its details and asks nothing of the PC", async ({ page, archive, isMobile }) => {
   const photo = archive.asset("IMG_0420.HEIC", {
@@ -63,6 +73,21 @@ test("a link to a selected file opens its details; a stale one is dropped", asyn
   await expect(page).not.toHaveURL(/asset=/);
 });
 
+test("a link naming another folder drops the file, stays in that folder and adds no Back step", async ({ page, archive }) => {
+  const trips = archive.folder("Trips");
+  const art = archive.folder("Art");
+  const photo = archive.asset("beach.jpg", { folderId: trips.id });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+  await page.goto(`/?folder=${art.id}&asset=${photo.id}`);
+  await expect(page).toHaveURL(new RegExp(`\\?folder=${art.id}$`));
+  await expect(page.getByRole("heading", { level: 2, name: "Art" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "beach.jpg" })).toHaveCount(0);
+  expect(archive.count(`api GET /api/assets/${photo.id}`)).toBe(1);
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+});
+
 test("with the PC off, the details still show and say viewing needs it", async ({ page, archive }) => {
   archive.status = { state: "off", checkedAt: new Date().toISOString(), maxAgeSeconds: 60 };
   archive.storeOff = true;
@@ -82,12 +107,7 @@ test("phones: the details cover the page; Tab stays in them, Esc closes them, fo
   await page.getByRole("button", { name: /beach\.jpg/ }).click();
   const details = page.getByRole("complementary", { name: "beach.jpg" });
   await expect(details.getByRole("heading", { name: "beach.jpg" })).toBeFocused();
-  const exposedBehind = await page.evaluate(() =>
-    Array.from(document.querySelectorAll("a, button, input, select, h1, h2, [role='status']"))
-      .filter((element) => !element.closest("aside") && !element.closest("[inert]"))
-      .map((element) => `${element.tagName} ${element.textContent?.trim().slice(0, 30)}`),
-  );
-  expect(exposedBehind).toEqual([]);
+  await expect.poll(() => exposedBehind(page)).toEqual([]);
   for (let index = 0; index < 12; index += 1) {
     await page.keyboard.press("Tab");
     const inside = await page.evaluate(() => {
@@ -98,6 +118,31 @@ test("phones: the details cover the page; Tab stays in them, Esc closes them, fo
   }
   await page.keyboard.press("Shift+Tab");
   expect(await page.evaluate(() => Boolean(document.activeElement?.closest("aside")))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /beach\.jpg/ })).toBeFocused();
+});
+
+test("at tablet width the folders sit beside the files and the details cover them", async ({ page, archive, isMobile }) => {
+  test.skip(isMobile, "a tablet's width on the desktop project");
+  await page.setViewportSize({ width: 900, height: 1200 });
+  archive.asset("beach.jpg");
+  archive.asset("other.jpg", { uploadedAt: "2026-01-01T00:00:00.000Z" });
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Folders" });
+  await expect(tree.getByRole("link", { name: "Public" })).toBeVisible();
+  const showFolders = tree.getByRole("button", { name: "Show folders", includeHidden: true });
+  await expect(showFolders).toHaveCount(1);
+  await expect(showFolders).toBeHidden();
+  const treeBox = await tree.boundingBox();
+  const filesBox = await page.locator("#files").boundingBox();
+  expect(treeBox && filesBox && treeBox.x + treeBox.width <= filesBox.x + 1, "the tree is left of the files").toBe(true);
+  expect(treeBox?.y, "the tree and the files start on the same line").toBe(filesBox?.y);
+
+  await page.getByRole("button", { name: /beach\.jpg/ }).click();
+  const details = page.getByRole("complementary", { name: "beach.jpg" });
+  await expect(details.getByRole("heading", { name: "beach.jpg" })).toBeFocused();
+  await expect.poll(() => exposedBehind(page)).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
   await expect(page.getByRole("button", { name: /beach\.jpg/ })).toBeFocused();

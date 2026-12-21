@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
+import { errorBody } from "../web/src/contract/errors.ts";
 import { expect, test } from "./fixtures.ts";
 import type { MockArchive } from "./mock/archive.ts";
-import { pngOf, silentMp3 } from "./mock/media.ts";
+import { pngOf, silentAdts, silentMp3 } from "./mock/media.ts";
 import { storeUrl } from "./ports.ts";
 
 async function openViewer(page: Page, name: string) {
@@ -92,6 +93,19 @@ test("audio plays from the store with range requests", async ({ page, archive })
     .toBe(true);
 });
 
+test("an AAC recording plays as it is, from the store", async ({ page, archive }) => {
+  archive.asset("memo.aac", { mime: "audio/aac" }, { renditions: { original: { mime: "audio/aac", body: silentAdts(100) } } });
+  const { dialog } = await openViewer(page, "memo.aac");
+  const audio = dialog.locator("audio");
+  await expect(audio).toHaveAttribute("src", renditionPattern("original"));
+  await expect
+    .poll(() => audio.evaluate((element: HTMLAudioElement) => element.readyState >= 1 && element.duration > 0))
+    .toBe(true);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("complementary", { name: "memo.aac" }).getByText("AAC audio")).toBeVisible();
+});
+
 test("a video that plays everywhere uses the original, with the store's poster", async ({ page, archive }) => {
   archive.asset("clip.mp4", { mime: "video/mp4" }, {
     info: { renditions: { original: { mime: "video/mp4", size: 10 }, poster: { mime: "image/jpeg", size: 5 } } },
@@ -155,6 +169,22 @@ test("Check again after the first view grant ran out uses the fresh one the link
   await expect(dialog.getByRole("img", { name: "IMG_0002.HEIC" })).toHaveAttribute("src", /\/display\?grant=view\.[^.]+\.2$/);
 });
 
+test("Check again with the PC gone says it can't be reached, and Try again asks it again", async ({ page, archive }) => {
+  archive.asset("IMG_0002.HEIC", { mime: "image/heic" }, {
+    info: { derivative: "pending", renditions: { original: { mime: "image/heic", size: 10 } } },
+  });
+  const { dialog } = await openViewer(page, "IMG_0002.HEIC");
+  await expect(dialog.getByText("Your PC is still making a viewable copy.")).toBeVisible();
+  archive.storeOff = true;
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Your PC can't be reached right now. It may be off.");
+  archive.storeOff = false;
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByText("Your PC is still making a viewable copy.")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  expect(archive.count(/^store GET \/blobs\/[0-9a-f]{32}$/)).toBe(3);
+});
+
 test("without ffmpeg there's no playable copy yet; the original can still be tried", async ({ page, archive }) => {
   archive.asset("IMG_0003.MOV", { mime: "video/quicktime", derivative: "no-transcoder" }, {
     info: { derivative: "no-transcoder" },
@@ -174,6 +204,14 @@ test("with the PC off, View says it can't be reached and tries again on request"
   archive.storeOff = false;
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog.getByRole("img", { name: "beach.jpg" })).toBeVisible();
+});
+
+test("View on a file deleted meanwhile says it doesn't exist and asks nothing of the PC", async ({ page, archive }) => {
+  archive.asset("beach.jpg");
+  archive.fail("POST", /^\/api\/assets\/[^/]+\/view$/, 404, "not_found", "That file doesn't exist.");
+  const { dialog } = await openViewer(page, "beach.jpg");
+  await expect(dialog.getByRole("alert")).toHaveText("That file doesn't exist.");
+  expect(archive.log.filter((line) => line.startsWith("store "))).toEqual([]);
 });
 
 test("a PC that takes the connection but never answers gets a time limit, then Try again", async ({ page, archive }) => {
@@ -231,6 +269,33 @@ test("a grant the store refuses is renewed once; bytes that fail with a good gra
     "This image couldn't be shown here. Download it to open it on this device.",
   );
   expect(viewGrants(archive)).toBe(3);
+});
+
+test("a refused grant whose renewal fails says why, and Try again shows the picture", async ({ page, archive }) => {
+  archive.refuseRenditionGrants = 1;
+  archive.asset("beach.jpg");
+  // The second view grant, the renewal, fails; the others go on to the mock.
+  let asked = 0;
+  await page.route(/\/api\/assets\/[^/]+\/view$/, async (route) => {
+    asked += 1;
+    if (asked === 2) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify(errorBody("database_unavailable", "Down.")),
+      });
+      return;
+    }
+    await route.fallback();
+  });
+  const { dialog } = await openViewer(page, "beach.jpg");
+  await expect(dialog.getByRole("alert")).toHaveText("Archive's database isn't answering. Try again in a moment.");
+  expect(asked).toBe(2);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  const image = dialog.getByRole("img", { name: "beach.jpg" });
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(2);
+  expect(asked).toBe(3);
+  expect(viewGrants(archive)).toBe(2);
 });
 
 test("a grant refused again after renewing shows the failure instead of asking forever", async ({ page, archive }) => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ACCEPTED_MIMES,
+  type AcceptedMime,
   declaredMimeFor,
   FORMATS,
   kindOfMime,
@@ -22,6 +23,28 @@ test("declared types: aliases map, generic types fall back to the extension", ()
   assert.equal(declaredMimeFor("", "IMG_0001.HEIC"), "image/heic");
   assert.equal(declaredMimeFor("application/octet-stream", "clip.MOV"), "video/quicktime");
   assert.equal(declaredMimeFor("video/mp4; codecs=avc1", "a.mp4"), "video/mp4");
+});
+
+test("declared types: every alias browsers send maps, in any case and with parameters", () => {
+  const aliases: [string, AcceptedMime][] = [
+    ["image/jpg", "image/jpeg"],
+    ["image/pjpeg", "image/jpeg"],
+    ["image/heic-sequence", "image/heic"],
+    ["image/heif-sequence", "image/heif"],
+    ["video/x-m4v", "video/mp4"],
+    ["audio/mp3", "audio/mpeg"],
+    ["audio/x-mp3", "audio/mpeg"],
+    ["audio/x-mpeg", "audio/mpeg"],
+    ["audio/m4a", "audio/mp4"],
+    ["audio/x-m4a", "audio/mp4"],
+    ["audio/x-aac", "audio/aac"],
+    ["audio/aacp", "audio/aac"],
+  ];
+  for (const [alias, mime] of aliases) {
+    // x.bin has no accepted extension, so only the alias can give the type.
+    assert.equal(declaredMimeFor(alias, "x.bin"), mime, alias);
+    assert.equal(declaredMimeFor(`${alias.toUpperCase()}; codecs=x`, "x.bin"), mime, alias);
+  }
 });
 
 test("declared types: anything else is refused, whatever the extension says", () => {

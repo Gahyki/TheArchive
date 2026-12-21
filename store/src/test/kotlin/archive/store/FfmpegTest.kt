@@ -212,6 +212,21 @@ class FfmpegTest {
     }
 
     @Test
+    fun `through the store - a WebP photo gets a JPEG poster from the real ffmpeg`() {
+        needFfmpeg()
+        TestStore.start(TestStore.Options(transcoder = setup.transcoder)).use { store ->
+            val info = store.put(Media.webp(), AcceptedMime.WEBP)
+            store.store.idle()
+            val done = store.info(info.blobId)
+            assertEquals(DerivativeState.NOT_NEEDED, done.derivative)
+            assertEquals("image/jpeg", done.renditions.poster?.mime, store.stored(info.blobId).path("failure").asString())
+            val poster = served(store, info.blobId, "poster")
+            assertNotNull(PictureSize.ofJpeg(Files.write(dir.resolve("webp-poster.jpg"), poster)), "the poster is a JPEG")
+            assertNoVersion(poster, "the served poster")
+        }
+    }
+
+    @Test
     fun `a HEIC with no picture in it fails cleanly - the copy is failed, tmp is empty and the store stays up`() {
         needFfmpeg()
         TestStore.start(TestStore.Options(transcoder = setup.transcoder)).use { store ->

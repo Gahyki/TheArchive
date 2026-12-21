@@ -5,10 +5,12 @@ import archive.api.auth.OidcResolver
 import archive.api.auth.OidcSettings
 import archive.api.auth.RefuseEveryone
 import archive.api.config.ApiConfig
+import archive.api.config.ApiConfiguration
 import archive.api.config.DatabaseUrl
 import archive.api.config.EnvValues
 import archive.api.contract.UploadLimits
 import archive.api.testing.TestJson
+import archive.api.testing.group
 import tools.jackson.databind.JsonNode
 import java.util.Base64
 import kotlin.test.Test
@@ -105,6 +107,23 @@ class ConfigTest {
     }
 
     @Test
+    fun `plus signs, colons and escapes in the user name and password come through as they are`() {
+        val url = DatabaseUrl.parse("postgres://fake+user:fake+pw:x%2Fy%40z@127.0.0.1:5432/app")
+        assertEquals("jdbc:postgresql://127.0.0.1:5432/app", url.jdbcUrl)
+        assertEquals("fake+user", url.user)
+        assertEquals("fake+pw:x/y@z", url.password)
+        assertFalse("fake+pw" in url.toString(), url.toString())
+    }
+
+    @Test
+    fun `an unset or blank DATABASE_URL stops start-up and names it`() {
+        for (settings in listOf(config(), config("DATABASE_URL" to "  "))) {
+            val error = assertFailsWith<IllegalStateException> { ApiConfiguration().dataSource(settings) }
+            assertTrue("DATABASE_URL" in error.message.orEmpty(), error.message)
+        }
+    }
+
+    @Test
     fun `loopback and jdbc URLs pass through as they are`() {
         assertEquals("jdbc:postgresql://localhost/app", DatabaseUrl.parse("postgres://u:fake-pw@localhost/app").jdbcUrl)
         assertEquals(
@@ -176,16 +195,16 @@ class ConfigTest {
                 assertEquals(expected(case.path("expected")), read(), case.toString())
             }
         }
-        for (case in cases.path("bindHost")) {
+        for (case in cases.group("bindHost")) {
             check(case, { it.asString() }) { EnvValues.bindHost(value(case)) }
         }
-        for (case in cases.path("port")) {
+        for (case in cases.group("port")) {
             check(case, { it.asInt() }) { EnvValues.port(value(case), "X_PORT", case.path("fallback").asInt()) }
         }
-        for (case in cases.path("long")) {
+        for (case in cases.group("long")) {
             check(case, { it.asLong() }) { EnvValues.long(value(case), "X_BYTES", case.path("fallback").asLong(), case.path("minimum").asLong()) }
         }
-        for (case in cases.path("origins")) {
+        for (case in cases.group("origins")) {
             check(case, { node -> node.toList().map { it.asString() } }) { EnvValues.origins(value(case), "X_ORIGINS", case.path("fallback").toList().map { it.asString() }) }
         }
     }

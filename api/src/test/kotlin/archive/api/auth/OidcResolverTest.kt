@@ -169,6 +169,17 @@ class OidcResolverTest {
     }
 
     @Test
+    fun `a read whose claims would make the cookie too long ends the session, and says why`() {
+        withResolver { setup ->
+            setup.provider.userinfo += ("email" to "a".repeat(3000) + "@example.com")
+            clock.now = NOW.plus(Duration.ofMinutes(5))
+            setup.assertEnded(setup.resolve(setup.cookie()))
+            assertEquals(listOf(1, 1), listOf(setup.provider.count(TOKEN), setup.provider.count(USERINFO)))
+            assertEquals(listOf("A session ended because its cookie would be too long."), logs.toList())
+        }
+    }
+
+    @Test
     fun `no answer, a timeout, a 5xx or a 429 gets one more try, then ends the session`() {
         for (status in listOf(500, 503, 429)) {
             withResolver { setup ->

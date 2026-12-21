@@ -2,6 +2,8 @@ package archive.api.storeclient
 
 import archive.api.contract.ErrorCode
 import archive.api.testing.TestJson
+import archive.openapi.OpenApiSpec
+import archive.openapi.SpecRequest
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.IOException
@@ -10,9 +12,11 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -69,6 +73,47 @@ class HttpStoreClientTest {
             assertEquals("pending", blob.derivative.wire)
             assertEquals(2019, blob.capturedOn?.year)
             assertNull(blob.renditions.display)
+        }
+    }
+
+    @Test
+    fun `each call is the store operation the spec names, with its grant as a Bearer header, and a delete's 204 is done`() {
+        val seen = CopyOnWriteArrayList<Triple<String, URI, String?>>()
+        withStore({ exchange ->
+            seen += Triple(exchange.requestMethod, exchange.requestURI, exchange.requestHeaders.getFirst("Authorization"))
+            when {
+                exchange.requestMethod == "DELETE" -> exchange.sendResponseHeaders(204, -1)
+                exchange.requestURI.rawPath == "/health" -> exchange.answer(200, "application/json", """{"status":"ok"}""")
+                else -> exchange.answer(200, "application/json", info())
+            }
+        }) { url ->
+            val store = client(url)
+            store.health(TIMEOUT)
+            assertEquals(blobId, store.completeUpload("40000000-0000-4000-8000-000000000001", "complete-grant", TIMEOUT).blobId)
+            store.blobInfo(blobId, "view-grant", TIMEOUT)
+            store.deleteBlob(blobId, "delete-grant", TIMEOUT)
+        }
+        for ((method, uri) in seen) {
+            assertEquals(emptyList(), OpenApiSpec.store.checkRequest(SpecRequest(method, uri.rawPath)), "$method $uri")
+            assertNull(uri.rawQuery, "$method $uri: none of these takes a query")
+        }
+        assertEquals(
+            listOf(
+                "health" to null,
+                "uploadComplete" to "Bearer complete-grant",
+                "blobInfo" to "Bearer view-grant",
+                "blobDelete" to "Bearer delete-grant",
+            ),
+            seen.map { (method, uri, authorization) -> OpenApiSpec.store.find(method, uri.rawPath)?.id to authorization },
+        )
+    }
+
+    @Test
+    fun `a health answer whose status isn't the store's ok is an error`() {
+        for (body in listOf("""{"status":"starting"}""", "{}", "[]", """{"status":true}""", """{"state":"ok"}""")) {
+            withStore(200, "application/json", body) { store ->
+                assertEquals(200, assertFailsWith<StoreRequestException>(body) { store.health(TIMEOUT) }.status, body)
+            }
         }
     }
 

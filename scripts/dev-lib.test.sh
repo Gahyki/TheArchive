@@ -7,22 +7,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/dev-lib.sh
 . "$here/dev-lib.sh"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-failures=0
-count=0
-
-expect() {
-  count=$((count + 1))
-  if [ "$2" = "$3" ]; then
-    echo "ok: $1"
-  else
-    echo "FAIL: $1"
-    echo "    expected: $3"
-    echo "    got:      $2"
-    failures=$((failures + 1))
-  fi
-}
+# shellcheck source=scripts/test-lib.sh
+. "$here/test-lib.sh"
 
 joined() {
   local IFS='|'
@@ -68,6 +54,14 @@ split_env
 expect "the shell's own value wins over .env" "$(joined "${WEB_ENV[@]}")" "HOST=127.0.0.1|ARCHIVE_STORE_URL=http://127.0.0.1:4302"
 unset ARCHIVE_WEB_PORT
 
+# Saved on Windows: CR LF line ends, and no line end after the last line.
+printf '# a comment\r\n\r\nHOST=127.0.0.1\r\nDATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/x"\r\nARCHIVE_WEB_PORT=4300' > "$work/env-crlf"
+warnings=$(read_env_file "$work/env-crlf" 2>&1 > /dev/null)
+read_env_file "$work/env-crlf"
+expect "a file with Windows line ends and no last line end reads the same" "$(joined "${ENV_FILE[@]}")" \
+  "HOST=127.0.0.1|DATABASE_URL=postgres://<user>:<password>@127.0.0.1:5432/x|ARCHIVE_WEB_PORT=4300"
+expect "and its comment and blank line are skipped without a warning" "$warnings" ""
+
 web_mode
 expect "with no argument the web is the dev server" "$WEB_MODE" "dev"
 web_mode --preview
@@ -89,5 +83,4 @@ wait "$long" 2> /dev/null
 expect "wait_first returns the first exit's status" "$status" "3"
 expect "wait_first returns once the first one exits" "$([ $((SECONDS - started)) -lt 10 ] && echo soon || echo late)" "soon"
 
-echo "dev-lib tests: $count run, $failures failed (bash $BASH_VERSION)"
-[ $failures -eq 0 ]
+finish dev-lib

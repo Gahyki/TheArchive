@@ -176,6 +176,49 @@ test("folders open from the list, the tree and the breadcrumb, and Back returns"
   await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
 });
 
+test("the tree folds and unfolds a folder's subfolders, off the open path too, by mouse and keyboard", async ({ page, archive, isMobile }) => {
+  const trips = archive.folder("Trips");
+  archive.folder("2010", trips.id);
+  const art = archive.folder("Art");
+  archive.folder("Sketches", art.id);
+  await page.goto(`/?folder=${trips.id}`);
+  await expect(page.getByRole("heading", { level: 2, name: "Trips" })).toBeVisible();
+  const tree = page.getByRole("navigation", { name: "Folders" });
+  const showTree = async () => {
+    if (isMobile) {
+      await tree.getByRole("button", { name: "Show folders" }).click();
+    }
+  };
+  const tripsToggle = tree.getByRole("button", { name: "Subfolders of Trips" });
+  const artToggle = tree.getByRole("button", { name: "Subfolders of Art" });
+
+  await showTree();
+  await expect(tripsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(tree.getByRole("link", { name: "2010" })).toBeVisible();
+  await expect(artToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByRole("link", { name: "Sketches" })).toHaveCount(0);
+  await artToggle.click();
+  await expect(artToggle).toHaveAttribute("aria-expanded", "true");
+  await tree.getByRole("link", { name: "Sketches" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Sketches" })).toBeVisible();
+
+  await showTree();
+  await expect(tripsToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByRole("link", { name: "2010" })).toHaveCount(0);
+  await expect(artToggle).toHaveAttribute("aria-expanded", "true");
+  await tripsToggle.press("Enter");
+  await expect(tripsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(tree.getByRole("link", { name: "2010" })).toBeVisible();
+  await tripsToggle.press("Space");
+  await expect(tripsToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByRole("link", { name: "2010" })).toHaveCount(0);
+  // A folder on the open path folds too.
+  await artToggle.click();
+  await expect(artToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByRole("link", { name: "Sketches" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 2, name: "Sketches" })).toBeVisible();
+});
+
 test("an empty folder says so", async ({ page, archive }) => {
   const empty = archive.folder("Empty");
   await page.goto(`/?folder=${empty.id}`);
@@ -194,6 +237,24 @@ test("a failed listing offers Try again, and a missing folder links back to Publ
   await expect(page.getByRole("alert")).toContainText("This folder isn't here.");
   await page.getByRole("link", { name: "Go to Public" }).click();
   await expect(page.getByRole("button", { name: /photo\.jpg/ })).toBeVisible();
+});
+
+test("a folder list that won't load says why in the tree, the files still show, and Try again brings the tree", async ({ page, archive, isMobile }) => {
+  archive.fail("GET", /^\/api\/folders$/, 503, "database_unavailable", "Down.");
+  archive.folder("Trips");
+  archive.asset("photo.jpg");
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Folders" });
+  if (isMobile) {
+    await tree.getByRole("button", { name: "Show folders" }).click();
+  }
+  await expect(tree.getByRole("alert")).toHaveText("Archive's database isn't answering. Try again in a moment.");
+  await expect(page.getByRole("button", { name: /photo\.jpg/ })).toBeVisible();
+
+  await tree.getByRole("button", { name: "Try again" }).click();
+  await expect(tree.getByRole("link", { name: "Trips" })).toBeVisible();
+  await expect(tree.getByRole("alert")).toHaveCount(0);
+  expect(archive.count("api GET /api/folders")).toBe(2);
 });
 
 function manyFiles(archive: MockArchive, count: number) {
@@ -290,15 +351,22 @@ test("a link to a file in the first page draws its row as the Tab stop; one past
   expect(archive.count(`api GET /api/assets/${row150.id}`)).toBe(1);
 });
 
-test("arrow keys move between rows; Enter selects", async ({ page, archive }) => {
+test("arrow keys, Home and End move between rows; Enter selects", async ({ page, archive }) => {
+  archive.asset("c.jpg", { uploadedAt: "2025-12-31T00:00:00.000Z" });
   archive.asset("b.jpg", { uploadedAt: "2026-01-01T00:00:00.000Z" });
   archive.asset("a.jpg", { uploadedAt: "2026-01-02T00:00:00.000Z" });
   await page.goto("/");
   const first = page.getByRole("button", { name: /a\.jpg/ });
+  const second = page.getByRole("button", { name: /b\.jpg/ });
   await first.focus();
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("button", { name: /b\.jpg/ })).toBeFocused();
+  // From one end to the other, so neither is just the next row.
+  await page.keyboard.press("End");
+  await expect(page.getByRole("button", { name: /c\.jpg/ })).toBeFocused();
   await page.keyboard.press("Home");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("ArrowUp");
   await expect(first).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("complementary", { name: "a.jpg" })).toBeVisible();
@@ -321,6 +389,20 @@ test("the list is one Tab stop, on the selected row", async ({ page, archive, is
   await expect(list.getByRole("button", { name: /b\.jpg/ })).toBeFocused();
 });
 
+test("Skip to files is the first Tab stop and takes the keyboard to the files", async ({ page, archive, isMobile }) => {
+  test.skip(isMobile, "keyboard");
+  archive.asset("photo.jpg");
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /photo\.jpg/ })).toBeVisible();
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to files" });
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeFocused();
+});
+
 test("phones: the folded folder list takes only its own height", async ({ page, archive, isMobile }) => {
   test.skip(!isMobile, "phones only");
   archive.asset("one.jpg");
@@ -328,6 +410,31 @@ test("phones: the folded folder list takes only its own height", async ({ page, 
   await expect(page.getByRole("button", { name: /one\.jpg/ })).toBeVisible();
   const nav = await page.getByRole("navigation", { name: "Folders" }).boundingBox();
   expect(nav?.height ?? 0).toBeLessThan(80);
+});
+
+test("phones: Hide folders folds the tree, and picking a folder closes it", async ({ page, archive, isMobile }) => {
+  test.skip(!isMobile, "phones only");
+  archive.folder("Trips");
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Folders" });
+  const toggle = tree.getByRole("button", { name: /^(Show|Hide) folders$/ });
+  const trips = tree.getByRole("link", { name: "Trips" });
+  await expect(toggle).toHaveText("Show folders");
+  await toggle.click();
+  await expect(toggle).toHaveText("Hide folders");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(trips).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveText("Show folders");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(trips).toBeHidden();
+
+  await toggle.click();
+  await trips.click();
+  await expect(page.getByRole("heading", { level: 2, name: "Trips" })).toBeVisible();
+  await expect(toggle).toHaveText("Show folders");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(trips).toBeHidden();
 });
 
 test("a file dropped outside the drop area never opens in the tab", async ({ page, archive }) => {

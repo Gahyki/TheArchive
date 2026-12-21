@@ -13,6 +13,7 @@ import archive.store.contract.RenditionInfo
 import archive.store.contract.RenditionName
 import archive.store.contract.Renditions
 import archive.store.service.Bytes
+import archive.store.testing.group
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.KotlinModule
 import kotlin.test.Test
@@ -52,7 +53,7 @@ class ContractTest {
     @Test
     fun `sniffed types fit the declared ones as the shared cases say`() {
         val cases = json.readTree(javaClass.getResource("/openapi/cases/formats.json")!!.readText())
-        for (case in cases.path("sniffedFitsDeclared").values()) {
+        for (case in cases.group("sniffedFitsDeclared")) {
             val declared = AcceptedMime.fromWire(case.path("declared").asString())!!
             val sniffed = AcceptedMime.fromWire(case.path("sniffed").asString())!!
             assertEquals(case.path("fits").asBoolean(), AcceptedMime.sniffedFitsDeclared(declared, sniffed), case.toString())
@@ -63,7 +64,7 @@ class ContractTest {
     fun `capture dates the store reads follow the shared partial-date rules`() {
         val cases = json.readTree(javaClass.getResource("/openapi/cases/partial-dates.json")!!.readText())
         for ((group, valid) in listOf("valid" to true, "invalid" to false)) {
-            for (case in cases.path(group).values()) {
+            for (case in cases.group(group)) {
                 val date = PartialDate(case.path("year").asInt(), case.get("month")?.asInt(), case.get("day")?.asInt())
                 assertEquals(valid, PartialDates.isValid(date), case.toString())
             }
@@ -73,7 +74,7 @@ class ContractTest {
     @Test
     fun `sizes in messages follow the shared cases`() {
         val cases = json.readTree(javaClass.getResource("/openapi/cases/bytes.json")!!.readText())
-        for (case in cases.path("sizes").values()) {
+        for (case in cases.group("sizes")) {
             assertEquals(case.path("text").asString(), Bytes.format(case.path("bytes").asLong()), case.toString())
         }
     }

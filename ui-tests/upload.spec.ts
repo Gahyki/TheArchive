@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
+import { ACCEPTED_MIMES, FORMATS } from "../web/src/contract/formats.ts";
 import { expect, test } from "./fixtures.ts";
-import { publicRoot } from "./mock/archive.ts";
+import { type MockArchive, publicRoot } from "./mock/archive.ts";
 
 type Pick = { name: string; mimeType: string; buffer: Buffer };
 const file = (name: string, mimeType: string, size: number): Pick => ({ name, mimeType, buffer: Buffer.alloc(size, 7) });
@@ -10,6 +11,8 @@ async function pick(page: Page, files: Pick | Pick[]) {
 }
 
 const uploadsRegion = (page: Page) => page.getByRole("region", { name: "Uploads" });
+const createBodies = (archive: MockArchive) =>
+  archive.bodies.filter((entry) => entry.route === "createUpload").map((entry) => entry.body);
 
 test("an upload goes to the store in chunks, shows progress and joins the list in order", async ({ page, archive }) => {
   archive.asset("older.jpg", { capturedOn: { year: 2010 }, capturedOnSource: "user" });
@@ -68,6 +71,33 @@ test("files Archive doesn't take are refused before anything is sent", async ({ 
   await expect(uploads.getByRole("alert")).toHaveCount(2);
 });
 
+test("Clear finished takes done and cancelled uploads away and keeps failed ones with their Retry and Dismiss", async ({ page, archive }) => {
+  archive.fail("POST", /^\/api\/uploads$/, 503, "database_unavailable", "Down.");
+  await page.goto("/");
+  await pick(page, [file("down.jpg", "image/jpeg", 1500), file("ok.jpg", "image/jpeg", 1500), file("page.html", "text/html", 10)]);
+  const uploads = uploadsRegion(page);
+  const failures = ["Archive's database isn't answering. Try again in a moment.", "This type of file isn't accepted."];
+  await expect(uploads.getByText("Uploaded", { exact: true })).toBeVisible();
+  await expect(uploads.getByRole("alert")).toHaveText(failures);
+  expect(archive.count("api POST /api/uploads")).toBe(2);
+
+  await uploads.getByRole("button", { name: "Clear finished" }).click();
+  await expect(uploads.locator("li")).toHaveText([/down\.jpg/, /page\.html/]);
+  await expect(uploads.getByRole("alert")).toHaveText(failures);
+  await expect(uploads.getByRole("button", { name: "Retry upload of down.jpg" })).toBeVisible();
+  await expect(uploads.getByRole("button", { name: "Dismiss down.jpg" })).toBeVisible();
+  await expect(uploads.getByRole("button", { name: "Dismiss page.html" })).toBeVisible();
+  await expect(uploads.getByRole("button", { name: "Clear finished" })).toHaveCount(0);
+
+  archive.chunkFaults = ["hold"];
+  await pick(page, file("held.jpg", "image/jpeg", 1500));
+  await uploads.getByRole("button", { name: "Cancel upload of held.jpg" }).click();
+  await expect(uploads.getByText("Cancelled", { exact: true })).toBeVisible();
+  await uploads.getByRole("button", { name: "Clear finished" }).click();
+  await expect(uploads.locator("li")).toHaveText([/down\.jpg/, /page\.html/]);
+  await expect(uploads.getByRole("button", { name: "Clear finished" })).toHaveCount(0);
+});
+
 test("a full archive stops the upload and releases it; Retry starts a new one", async ({ page, archive }) => {
   archive.chunkFaults = ["full"];
   await page.goto("/");
@@ -75,7 +105,7 @@ test("a full archive stops the upload and releases it; Retry starts a new one", 
   const uploads = uploadsRegion(page);
   await expect(uploads.getByRole("alert")).toHaveText("The archive is full.");
   await expect.poll(() => archive.count(/^api DELETE \/api\/uploads\//)).toBe(1);
-  expect(archive.count(/^store DELETE \/uploads\//)).toBe(1);
+  await expect.poll(() => archive.count(/^store released /)).toBe(1);
 
   await uploads.getByRole("button", { name: "Retry upload of big.jpg" }).click();
   await expect(uploads.getByText("Uploaded", { exact: true })).toBeVisible();
@@ -95,7 +125,7 @@ test("a file too big or of a type Archive refuses, from the api or the store, of
   ]);
   await expect(uploads.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
   await expect(uploads.getByRole("button", { name: /^Dismiss/ })).toHaveCount(3);
-  await expect.poll(() => archive.count(/^store DELETE \/uploads\//)).toBe(2);
+  await expect.poll(() => archive.count(/^store released /)).toBe(2);
   await expect.poll(() => archive.count(/^api DELETE \/api\/uploads\//)).toBe(2);
 });
 
@@ -114,24 +144,63 @@ test("Retry starts again after the api fails, and cancelling releases the upload
   await uploads.getByRole("button", { name: "Cancel upload of b.jpg" }).click();
   await expect(uploads.getByText("Cancelled", { exact: true })).toBeVisible();
   await expect.poll(() => archive.count(/^api DELETE \/api\/uploads\//)).toBe(1);
-  expect(archive.count(/^store DELETE \/uploads\//)).toBe(1);
+  await expect.poll(() => archive.count(/^store released /)).toBe(1);
   await expect(page.getByRole("button", { name: /b\.jpg/ })).toHaveCount(0);
 });
 
-test("files dropped on the folder upload into it", async ({ page, archive }) => {
+test("Upload opens the file picker; what is picked there uploads into the open folder", async ({ page, archive }) => {
   const trips = archive.folder("Trips");
   await page.goto(`/?folder=${trips.id}`);
+  await expect(page.getByRole("heading", { level: 2, name: "Trips" })).toBeVisible();
+  // Every type Archive takes, by MIME type and by extension.
+  const types = ACCEPTED_MIMES.flatMap((mime) => [mime, ...FORMATS[mime].extensions.map((extension) => `.${extension}`)]);
+  const accept = await page.locator('input[type="file"]').getAttribute("accept");
+  expect(accept?.split(",")).toEqual(expect.arrayContaining(types));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  const picker = await chooser;
+  expect(picker.isMultiple()).toBe(true);
+  await picker.setFiles([file("a.jpg", "image/jpeg", 1500), file("b.pdf", "application/pdf", 1200)]);
+
+  await expect(uploadsRegion(page).getByText("Uploaded", { exact: true })).toHaveCount(2);
+  expect(createBodies(archive)).toEqual([
+    { folderId: trips.id, name: "a.jpg", size: 1500, mime: "image/jpeg" },
+    { folderId: trips.id, name: "b.pdf", size: 1200, mime: "application/pdf" },
+  ]);
+  const list = page.getByRole("list", { name: "Folders and files" });
+  await expect(list.getByRole("button", { name: /a\.jpg/ })).toBeVisible();
+  await expect(list.getByRole("button", { name: /b\.pdf/ })).toBeVisible();
+});
+
+test("files dropped on the folder all upload into it, and the folder is outlined while they are over it", async ({ page, archive }) => {
+  const trips = archive.folder("Trips");
+  await page.goto(`/?folder=${trips.id}`);
+  // Until the folder is there, the page takes no drop.
+  await expect(page.getByRole("heading", { level: 2, name: "Trips" })).toBeVisible();
   const dataTransfer = await page.evaluateHandle(() => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([new Uint8Array(1500)], "dropped.jpg", { type: "image/jpeg" }));
+    transfer.items.add(new File([new Uint8Array(1200)], "dropped.pdf", { type: "application/pdf" }));
     return transfer;
   });
   const area = page.locator("#files");
   await area.dispatchEvent("dragover", { dataTransfer });
+  await expect(area).toHaveClass(/outline-dashed/);
+  await area.dispatchEvent("dragleave", { dataTransfer });
+  await expect(area).not.toHaveClass(/outline-dashed/);
+  await area.dispatchEvent("dragover", { dataTransfer });
+  await expect(area).toHaveClass(/outline-dashed/);
   await area.dispatchEvent("drop", { dataTransfer });
-  await expect(uploadsRegion(page).getByText("Uploaded", { exact: true })).toBeVisible();
-  expect(archive.bodies.find((entry) => entry.route === "createUpload")?.body).toMatchObject({ folderId: trips.id });
-  await expect(page.getByRole("button", { name: /dropped\.jpg/ })).toBeVisible();
+  await expect(area).not.toHaveClass(/outline-dashed/);
+
+  await expect(uploadsRegion(page).getByText("Uploaded", { exact: true })).toHaveCount(2);
+  expect(createBodies(archive)).toEqual([
+    { folderId: trips.id, name: "dropped.jpg", size: 1500, mime: "image/jpeg" },
+    { folderId: trips.id, name: "dropped.pdf", size: 1200, mime: "application/pdf" },
+  ]);
+  const list = page.getByRole("list", { name: "Folders and files" });
+  await expect(list.getByRole("button", { name: /dropped\.jpg/ })).toBeVisible();
+  await expect(list.getByRole("button", { name: /dropped\.pdf/ })).toBeVisible();
 });
 
 test("with the PC off the upload area says uploads need it", async ({ page, archive }) => {
@@ -204,7 +273,7 @@ test("Retry carries on from where the store has it; Dismiss releases a failed up
   await runClockUntil(page, async () => (await stateOf(page, "b.jpg")) === "failed");
   await uploadsRegion(page).getByRole("button", { name: "Dismiss b.jpg" }).click();
   await expect.poll(() => archive.count(/^api DELETE \/api\/uploads\//)).toBe(1);
-  await expect.poll(() => archive.count(/^store DELETE \/uploads\//)).toBe(1);
+  await expect.poll(() => archive.count(/^store released /)).toBe(1);
 });
 
 test("uploads go one at a time; one waiting can be cancelled and is released; leaving warns meanwhile", async ({ page, archive }) => {
@@ -224,7 +293,7 @@ test("uploads go one at a time; one waiting can be cancelled and is released; le
   await uploadsRegion(page).getByRole("button", { name: "Cancel upload of first.jpg" }).click();
   await expect.poll(() => stateOf(page, "first.jpg")).toBe("cancelled");
   await expect.poll(() => archive.count(/^api DELETE \/api\/uploads\//)).toBe(1);
-  expect(archive.count(/^store DELETE \/uploads\//)).toBe(1);
+  await expect.poll(() => archive.count(/^store released /)).toBe(1);
 
   await uploadsRegion(page).getByRole("button", { name: "Cancel upload of second.jpg" }).click();
   await expect.poll(() => stateOf(page, "second.jpg")).toBe("cancelled");

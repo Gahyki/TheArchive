@@ -20,6 +20,7 @@ import archive.api.contract.Uuids
 import archive.api.contract.Visibility
 import archive.api.tags.TagService
 import archive.api.testing.TestJson
+import archive.api.testing.group
 import archive.api.uploads.ByteSizes
 import archive.openapi.OpenApiSpec
 import tools.jackson.databind.JsonNode
@@ -69,16 +70,16 @@ class ContractTest {
 
     @Test
     fun `future dates follow the shared cases`() {
-        val future = cases("partial-dates.json").path("future")
-        val now = Instant.parse(future.path("now").asString())
-        for (case in future.path("cases").values()) {
+        val dates = cases("partial-dates.json")
+        val now = Instant.parse(dates.path("future").path("now").asString())
+        for (case in dates.group("future.cases")) {
             assertEquals(case.path("future").asBoolean(), TagService.isInTheFuture(date(case.path("date"))!!, now), case.toString())
         }
     }
 
     @Test
     fun `sizes follow the shared cases`() {
-        for (case in cases("bytes.json").path("sizes").values()) {
+        for (case in cases("bytes.json").group("sizes")) {
             assertEquals(case.path("text").asString(), ByteSizes.format(case.path("bytes").asLong()), case.toString())
         }
     }
@@ -86,15 +87,14 @@ class ContractTest {
     @Test
     fun `partial dates follow the shared cases`() {
         val cases = cases("partial-dates.json")
-        for (node in cases.path("valid").values()) {
+        for (node in cases.group("valid")) {
             date(node)!!.validated("capturedOn")
         }
-        for (node in cases.path("invalid").values()) {
+        for (node in cases.group("invalid")) {
             assertFailsWith<InvalidInput>(node.toString()) { date(node)!!.validated("capturedOn") }
         }
-        val order = cases.path("newestFirst")
-        val sorted = order.path("input").values().map { date(it)!! }.sortedWith(PartialDate.NEWEST_FIRST)
-        assertEquals(order.path("expected").values().map { date(it)!! }, sorted)
+        val sorted = cases.group("newestFirst.input").map { date(it)!! }.sortedWith(PartialDate.NEWEST_FIRST)
+        assertEquals(cases.group("newestFirst.expected").map { date(it)!! }, sorted)
     }
 
     @Test
@@ -108,34 +108,33 @@ class ContractTest {
     @Test
     fun `names follow the shared cases`() {
         val cases = cases("names.json")
-        for (case in cases.path("displayNames").path("valid").values()) {
+        for (case in cases.group("displayNames.valid")) {
             assertEquals(case.path("output").asString(), DisplayNames.normalize(case.path("input").asString()))
         }
-        for (bad in cases.path("displayNames").path("invalid").values()) {
+        for (bad in cases.group("displayNames.invalid")) {
             assertFailsWith<InvalidInput>(bad.toString()) { DisplayNames.normalize(bad.asString()) }
         }
-        val people = cases.path("personNames")
-        for (case in people.path("normalize").values()) {
+        for (case in cases.group("personNames.normalize")) {
             assertEquals(case.path("output").asString(), PersonNames.normalize(case.path("input").asString()))
         }
-        for (pair in people.path("sameKey").values()) {
+        for (pair in cases.group("personNames.sameKey")) {
             assertEquals(PersonNames.key(pair[0].asString()), PersonNames.key(pair[1].asString()), pair.toString())
         }
-        for (pair in people.path("differentKey").values()) {
+        for (pair in cases.group("personNames.differentKey")) {
             assertNotEquals(PersonNames.key(pair[0].asString()), PersonNames.key(pair[1].asString()), pair.toString())
         }
-        for (good in people.path("valid").values()) {
+        for (good in cases.group("personNames.valid")) {
             PersonNames.validated(good.asString(), "people.0")
         }
-        for (bad in people.path("invalid").values()) {
+        for (bad in cases.group("personNames.invalid")) {
             assertFailsWith<InvalidInput>(bad.toString()) { PersonNames.validated(bad.asString(), "people.0") }
         }
     }
 
     @Test
     fun `the listing order follows the shared cases`() {
-        for (case in cases("sort.json").path("cases").values()) {
-            val items = case.path("assets").values().map { node ->
+        for (case in cases("sort.json").group("cases")) {
+            val items = case.group("assets").map { node ->
                 object : AssetOrder.Sortable {
                     override val sortId = node.path("id").asString()
                     override val sortName = node.path("name").asString()
@@ -153,7 +152,7 @@ class ContractTest {
 
     @Test
     fun `sniffed types fit the declared ones as the shared cases say`() {
-        for (case in cases("formats.json").path("sniffedFitsDeclared").values()) {
+        for (case in cases("formats.json").group("sniffedFitsDeclared")) {
             val declared = AcceptedMime.fromWire(case.path("declared").asString())!!
             val sniffed = AcceptedMime.fromWire(case.path("sniffed").asString())!!
             assertEquals(case.path("fits").asBoolean(), AcceptedMime.sniffedFitsDeclared(declared, sniffed), case.toString())

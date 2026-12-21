@@ -143,7 +143,10 @@ answer carries it. Fixtures (`src/test/resources/fixtures`) are what
 `testing/Media` builds (`FixturesTest`; `ARCHIVE_WRITE_FIXTURES=1` writes
 them again; pin the binary ones in `scripts/binary-files.sha256`): the JPEG,
 PNG and MP3 decode; the MP4, MOV and HEIC hold boxes only. `info-format-1.json`
-is an `info.json` the TypeScript store wrote.
+is an `info.json` the TypeScript store wrote. `ConcurrencyHttpTest` sends a
+second chunk or complete for an upload while the first is still running: it
+waits, then a second complete answers the same blob and a second chunk is
+told the real offset.
 
 `FfmpegTest` uses a real ffmpeg and skips, saying why, without one (in CI,
 which has one, it fails instead); to run it as CI does, copy `/ffmpeg` out of
@@ -154,4 +157,4 @@ a tiled HEIC from two libx265 tiles (`Media.heicGrid`, `Media.hevcTile`) and
 checks the copy is the whole photo or `failed`, never a `ready` tile; with
 `ARCHIVE_TEST_HEIC` set to a photo it checks that photo the same way.
 `ProcessesTest` runs shell scripts in ffmpeg's place for the empty
-environment, the time limit and cancel.
+environment, the time limit, cancel and a copy left empty.

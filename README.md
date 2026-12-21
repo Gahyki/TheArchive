@@ -100,6 +100,7 @@ machine too (never forward its port; Set up, above).
 scripts/verify.sh . local 0                    # leak guard, Gradle build and every Kotlin test
                                                # (throwaway Postgres), pins, web checks and unit tests,
                                                # and no local path in the built app
+(rc=0; for t in scripts/*.test.sh; do bash "$t" || rc=1; done; exit $rc)   # every script's tests
 scripts/ui.sh . local 4400                     # Playwright, mocked api and store (desktop, phone)
 ARCHIVE_E2E=1 scripts/ui.sh . local 4400 0     # and end-to-end on the real servers: ports 4400-4408
 ```
@@ -128,6 +129,8 @@ scripts/api-image.sh local 4430                # builds api/Dockerfile and check
 ```
 
 Tests that need ffmpeg skip with a message when there isn't one
-(`FFMPEG_PATH`). CI (`.github/workflows/ci.yml`) runs all of the above, with
-an ffmpeg. The leak guard reads every commit reachable from HEAD: run it
-(or verify) before any push, since CI only runs after one.
+(`FFMPEG_PATH`). CI (`.github/workflows/ci.yml`) runs all of the above but
+the TheWeb sign-in (`scripts/e2e-theweb.sh`). It gives an ffmpeg only to
+its kotlin job, where the ffmpeg tests fail rather than skip without one;
+its end-to-end jobs get none. The leak guard reads every commit reachable
+from HEAD: run it (or verify) before any push, since CI only runs after one.

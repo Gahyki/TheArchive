@@ -1,6 +1,8 @@
 package archive.grant
 
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -9,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class GrantKeyFileTest {
@@ -170,6 +173,18 @@ class GrantKeyFileTest {
         val file = dir.resolve(".env")
         assertEquals("rw-------", mode(file))
         assertWorkingPair(Files.readAllLines(file))
+    }
+
+    @Test
+    fun `the grantKeys task runs this file's main in the repo's root`() {
+        val task = File("build.gradle.kts").readText().split("tasks.register<JavaExec>(\"grantKeys\") {\n").getOrElse(1) { "" }
+            .substringBefore("\n}\n")
+        assertTrue("    classpath = keys.runtimeClasspath\n" in task, task)
+        // main writes --write's .env in its working directory.
+        assertTrue("    workingDir = rootDir" in task.lines(), task)
+        val mainClass = assertNotNull(Regex("^    mainClass = \"([^\"]+)\"$", RegexOption.MULTILINE).find(task), task).groupValues[1]
+        val main = Class.forName(mainClass).getMethod("main", Array<String>::class.java)
+        assertTrue(Modifier.isStatic(main.modifiers))
     }
 
     @Test
