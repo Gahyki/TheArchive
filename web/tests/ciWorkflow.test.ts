@@ -27,7 +27,7 @@ function steps(name: string): string[] {
 }
 
 function field(step: string, name: string): string | undefined {
-  return step.match(new RegExp(`^ +${name}: (.+)$`, "m"))?.[1];
+  return step.match(new RegExp(`^ +(?:- )?${name}: (.+)$`, "m"))?.[1];
 }
 
 test("the Gradle jobs cache Gradle's home where the step before sets it", () => {
@@ -55,4 +55,22 @@ test("the Gradle jobs' caches start empty when the verification metadata changes
     // Only kotlin saves the Temurin jobs' copy: its build reads all e2e's does.
     assert.equal(/^ {6}- uses: actions\/cache\/restore@/m.test(caches), name === "e2e", name);
   }
+});
+
+test("only the native job's setup steps come before its pins check, so an empty cache leaves it an empty Gradle home", () => {
+  const all = steps("native");
+  const pins = all.findIndex((step) => step.replace(/^[ \t]*#.*$/gm, "").includes("--write-verification-metadata sha256 --dry-run"));
+  assert.ok(pins >= 0, "the native job has a pins check");
+  // Each by its action, or else its command.
+  assert.deepEqual(
+    all.slice(0, pins).map((step) => field(step, "uses")?.replace(/@.*$/, "") ?? field(step, "run")),
+    [
+      "actions/checkout",
+      "graalvm/setup-graalvm",
+      'echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle" >> "$GITHUB_ENV"',
+      "actions/cache",
+      "actions/cache",
+      "actions/setup-node",
+    ],
+  );
 });

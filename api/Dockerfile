@@ -7,9 +7,8 @@ FROM ghcr.io/graalvm/native-image-community:25.0.2@sha256:0d936f32bb8acb5bc60c41
 # run time. This image's LANG names a locale it doesn't have, which means ASCII; C.UTF-8 it has.
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 WORKDIR /src
-# Gradle's own files and every subproject's build file first, all help needs, so the Gradle distribution
-# and the plugins stay in a cached layer until one of these files or the builder image changes. help's
-# .gradle holds the hashes it checked; it goes, so nativeCompile verifies again every file it reads.
+# Gradle's own files and every subproject's build file first, so Gradle, the plugins and every library stay
+# in a cached layer until one of them or the builder image changes. Why .gradle goes: docs/architecture.md.
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle gradle
 COPY grant/build.gradle.kts grant/build.gradle.kts
@@ -17,11 +16,11 @@ COPY openapi/build.gradle.kts openapi/build.gradle.kts
 COPY api/build.gradle.kts api/build.gradle.kts
 # settings.gradle.kts names the store too; its build file is enough to configure it.
 COPY store/build.gradle.kts store/build.gradle.kts
-RUN ./gradlew --no-daemon --console=plain help && rm -rf .gradle
+RUN ./gradlew --no-daemon --console=plain -Pnative :api:downloadNativeDependencies && rm -rf .gradle api/build
 COPY grant grant
 COPY openapi openapi
 COPY api api
-RUN ./gradlew --no-daemon -q -Pnative :api:nativeCompile
+RUN ./gradlew --no-daemon -q --offline -Pnative :api:nativeCompile
 
 # The image links glibc and zlib from the system; Debian slim has both (distroless base has no zlib).
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
