@@ -16,6 +16,28 @@ if (providers.gradleProperty("native").isPresent) {
             buildArgs.addAll("-J-Xmx5g", "-march=compatibility")
         }
     }
+
+    // The reachability metadata at the GraalVM plugin's coordinates: uncached, the plugin fetches an unverified zip
+    // from GitHub. Named for the pins check, and nativeCompile's input so an offline build without it fails.
+    val metadataRepository = configurations.create("nativeMetadataRepository") { isCanBeConsumed = false }
+    dependencies.add(
+        metadataRepository.name,
+        "org.graalvm.buildtools:graalvm-reachability-metadata:${org.graalvm.buildtools.VersionInfo.NBT_VERSION}:repository@zip",
+    )
+    tasks.named("nativeCompile") { inputs.files(metadataRepository).withPropertyName("reachabilityMetadata") }
+
+    // api/Dockerfile's early layer, from the build files alone.
+    tasks.register("downloadNativeDependencies") {
+        description = "Downloads and verifies the dependencies nativeCompile resolves."
+        notCompatibleWithConfigurationCache("resolves configurations in its action")
+        doLast {
+            listOf(
+                "compileClasspath", "kotlinBuildToolsApiClasspath", "kotlinCompilerPluginClasspathMain",
+                "runtimeClasspath", "processAotClasspath", "aotCompileClasspath", "aotRuntimeClasspath", "nativeImageClasspath",
+                metadataRepository.name,
+            ).forEach { configurations.getByName(it).files }
+        }
+    }
 }
 
 dependencies {
