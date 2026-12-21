@@ -972,25 +972,49 @@ ending the Archive session once its role is 5 minutes old;
   image's `ARCHIVE_API_PORT`). native-image runs with `-J-Xmx5g`, for
   Vercel's 8 GB build machine, and `-march=compatibility`, so the binary runs
   on any x86-64. Before the sources, the image's build copies only Gradle's
-  own files and every subproject's build file and runs `./gradlew help`, so
-  the Gradle distribution and the plugins stay in a cached layer until one
-  of those files or the builder image changes (checked locally, with
-  BuildKit: after a change under `api/src` that step was `CACHED`). A build
-  with no layer cache, as in CI's native job, pays one more Gradle start for
-  it (about 6 s locally). The same step removes the `.gradle` it made, the
-  only thing help makes in the project: it holds the hashes help checked,
-  which Gradle reuses for a file whose size and mtime stay, so without it
-  `nativeCompile` hashes and verifies again every file it reads (checked: a
-  cached plugin `.jar`, `.module` or `.pom` changed in place with its size
-  and mtime kept fails `Dependency verification failed`; with `.gradle` kept,
-  all three passed verification). Some BOMs and parent poms help already
-  parsed it doesn't read again, since Gradle keeps their parsed metadata.
-  Those are trusted with the layer cache, as the `nativeCompile` layer
-  already was; so is the wrapper distribution in it, checked against
-  `distributionSha256Sum` only when help downloads it (checked: once
-  installed, a wrong one still runs). `NativeImageBuildTest` pins the order
-  and the removal. Whether Vercel keeps the layers from one build to the
-  next is not verified ([pc-setup.md](pc-setup.md), section 4).
+  own files and every subproject's build file and runs
+  `:api:downloadNativeDependencies` (`-Pnative` only). That task resolves, so
+  downloads and verifies, what nativeCompile resolves from Maven Central: the
+  api's compile, Kotlin compiler, compiler plugin, runtime, Spring AOT and
+  native image classpaths, and the GraalVM reachability metadata
+  (nativeCompile still unpacks it). So the Gradle distribution, the plugins
+  and every library stay in a cached layer until one of those files or the
+  builder image changes (checked locally, with BuildKit: after a change under
+  `api/src` that step was `CACHED`). nativeCompile runs with `--offline`, so
+  a configuration it comes to resolve that the task's list lacks fails the
+  image build, which CI's native job runs, until it is added there. The list
+  names only the api's configurations: grant's are covered through them, and
+  the offline build enforces that. `--offline` doesn't
+  cover the metadata zip: when the plugin can't find it in Gradle's cache, it
+  downloads one from GitHub that nothing verifies, offline or not. So the task
+  takes the zip at the coordinates the plugin looks up, which it builds from
+  its own version, in a named configuration the pins check sees (Changing
+  dependencies), and fails if it can't resolve it; nativeCompile takes that
+  configuration as an input, so the offline build fails without it too. A
+  build with no layer cache, as in CI's native job, pays one more Gradle start
+  for it, and nativeCompile verifies every library again (locally on 2 CPUs,
+  about 18 s more Gradle time than a build with no early step, and about 5 s
+  more than with help as that step). The same step removes the
+  `.gradle` and `api/build` it made, all the download makes in the project.
+  `.gradle` holds the hashes the download checked, which Gradle reuses for a
+  file whose size and mtime stay, so without it `nativeCompile` hashes again
+  every artifact and metadata file it reads (checked: a cached plugin or
+  library `.jar`, `.module` or `.pom` changed in place with its size and mtime
+  kept fails `Dependency verification failed`; with `.gradle` kept, all six
+  passed verification). `api/build` then holds only empty directories; it goes
+  so the project holds only the files the step copied in. Gradle's parsed
+  metadata (each module's dependency list, so some BOMs and parent poms it
+  doesn't read again), and its instrumented copies of the plugin jars and the
+  build scripts it compiled, which are what it runs, come from the layer:
+  they are trusted with the layer cache, as the wrapper distribution in it
+  is, checked against `distributionSha256Sum` only when that step downloads
+  it (checked: once installed, a wrong one still runs). `NativeImageBuildTest`
+  pins both stages line by line; the zip's coordinates, the download
+  resolving it and nativeCompile's input; that `.dockerignore` keeps the
+  checkout's `.gradle` and `build` out; and that `gradle.properties` sets no
+  project cache dir or verification mode, as system properties either.
+  Whether Vercel keeps the layers from one build to the next is not verified
+  ([pc-setup.md](pc-setup.md), section 4).
   `scripts/api-image.sh <name> <port>` builds the image and
   checks it answers health and refuses sign-in, published on 127.0.0.1 only;
   the api shares its Postgres container's network, so it reaches Postgres on
