@@ -452,13 +452,14 @@ services).
 Sign-in, in a browser:
 
 - The owner: Sign in, then app.gahyki.com's sign-in (or straight through when
-  already signed in there), and back on archive.gahyki.com with the library
-  and the owner's email. The site's cookies: just
+  already signed in there), and back on archive.gahyki.com with the library;
+  the Account button's panel shows the owner's email, and the name when
+  app.gahyki.com sends one. The site's cookies: just
   `__Host-archive-session`, HttpOnly, Secure, SameSite Lax.
 - A premium account, the same. A member gets "Archive is for premium
   accounts", and Sign out there.
-- Sign out: the page says you may still be signed in at app.gahyki.com, and
-  `/api/me` in that browser gives 401.
+- Sign out, in the Account button's panel: the page says you may still be
+  signed in at app.gahyki.com, and `/api/me` in that browser gives 401.
 - Signed out at app.gahyki.com, a signed-in Archive tab is signed out
   within about 5 minutes (a request after that gets 401).
 - When sign-ins keep ending at "Sign-in didn't work. Try again.", read the

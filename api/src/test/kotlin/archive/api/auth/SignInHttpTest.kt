@@ -90,8 +90,11 @@ class SignInHttpTest : OidcHttpTest() {
             listOf("response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"),
             started.query.keys.toList(),
         )
-        assertEquals(listOf("code", "archive", OidcFixtures.REDIRECT_URL, "openid email", "S256"), listOf("response_type", "client_id", "redirect_uri", "scope", "code_challenge_method").map(started.query::getValue))
-        assertTrue("scope=openid%20email" in answer.header("Location")!!)
+        assertEquals(
+            listOf("code", "archive", OidcFixtures.REDIRECT_URL, "openid email profile", "S256"),
+            listOf("response_type", "client_id", "redirect_uri", "scope", "code_challenge_method").map(started.query::getValue),
+        )
+        assertTrue("&scope=openid%20email%20profile&" in answer.header("Location")!!)
         for (name in listOf("state", "nonce", "code_challenge")) {
             assertTrue(Regex("^[A-Za-z0-9_-]{43}$").matches(started.query.getValue(name)), name)
         }
@@ -118,8 +121,47 @@ class SignInHttpTest : OidcHttpTest() {
         assertEquals(listOf("authorization_code", "fake-code-1", OidcFixtures.REDIRECT_URL), listOf("grant_type", "code", "redirect_uri").map(token::getValue))
         val me = http.get("/api/me", session(value(answer, SESSION_COOKIE)!!))
         assertEquals(200, me.status)
-        assertEquals("""{"account":{"sub":"user_123","email":"premium@example.com","role":"premium"}}""", me.text)
+        assertEquals("""{"account":{"sub":"user_123","email":"premium@example.com","role":"premium","firstName":null,"lastName":null}}""", me.text)
         assertEquals(emptyList(), me.headerValues("Set-Cookie"))
+    }
+
+    @Test
+    fun `the ID token's names show in api me, the session cookie keeps them, and once the role is 5 minutes old userinfo's replace them`() {
+        val cookie = signIn(mapOf("given_name" to "Robin", "family_name" to "Example"))
+        assertEquals("Robin" to "Example", assertNotNull(opened(cookie)).let { it.firstName to it.lastName })
+        val me = http.get("/api/me", session(cookie))
+        assertEquals(
+            """{"account":{"sub":"user_123","email":"premium@example.com","role":"premium","firstName":"Robin","lastName":"Example"}}""",
+            me.text,
+        )
+        provider.userinfo += mapOf("given_name" to "Rob", "family_name" to "Example")
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        val renamed = http.get("/api/me", session(cookie))
+        assertEquals("Rob" to "Example", renamed.json().path("account").let { it.path("firstName").asString() to it.path("lastName").asString() })
+        val second = assertNotNull(value(renamed, SESSION_COOKIE))
+        assertEquals("Rob" to "Example", assertNotNull(opened(second)).let { it.firstName to it.lastName })
+        provider.userinfo -= listOf("given_name", "family_name")
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        val removed = http.get("/api/me", session(second))
+        assertEquals(listOf(true, true), removed.json().path("account").let { listOf(it.path("firstName").isNull, it.path("lastName").isNull) })
+        assertEquals(2, provider.count(USERINFO))
+    }
+
+    @Test
+    fun `names that don't fit never stop a sign-in - one alone, blank, of another type or over 100 characters signs in with none`() {
+        for (names in listOf(
+            mapOf("given_name" to "Robin"),
+            mapOf("family_name" to "Example"),
+            mapOf("given_name" to " ", "family_name" to "Example"),
+            mapOf("given_name" to "Robin", "family_name" to 7),
+            mapOf("given_name" to listOf("Robin"), "family_name" to "Example"),
+            mapOf("given_name" to "Robin", "family_name" to "x".repeat(101)),
+        )) {
+            provider.reset()
+            val me = http.get("/api/me", session(signIn(names)))
+            assertEquals(200, me.status, "$names")
+            assertEquals(listOf(true, true), me.json().path("account").let { listOf(it.path("firstName").isNull, it.path("lastName").isNull) }, "$names")
+        }
     }
 
     @Test
@@ -252,14 +294,23 @@ class SignInHttpTest : OidcHttpTest() {
     }
 
     @Test
-    fun `claims that would make a session cookie too long fail to sign-in=failed, logged`(output: CapturedOutput) {
-        val start = output.all.length
+    fun `claims that would make a session cookie too long fail to sign-in=failed, logged - names that would are dropped, never the sign-in`(output: CapturedOutput) {
+        var start = output.all.length
         val started = start()
         provider.idTokenClaims = idToken(started.nonce, mapOf("email" to "a".repeat(3000) + "@example.com"))
         assertFailed(callback(answered(started, issuer = provider.issuer), started.cookie))
         val warnings = OddRequests.warnings(output.all.substring(start))
         assertEquals(1, warnings.size, warnings.toString())
         assertTrue(warnings.single().endsWith("Sign-in failed: the session cookie would be too long."), warnings.toString())
+
+        val name = OidcFixtures.LONGEST_NAME
+        val email = OidcFixtures.EMAIL_WITHOUT_ROOM_FOR_LONGEST_NAMES
+        start = output.all.length
+        val unnamed = signIn(mapOf("email" to email, "given_name" to name, "family_name" to name))
+        assertEquals(listOf(email, null, null), assertNotNull(opened(unnamed)).let { listOf(it.email, it.firstName, it.lastName) })
+        assertEquals(emptyList(), OddRequests.warnings(output.all.substring(start)))
+        val longest = http.get("/api/me", session(signIn(mapOf("given_name" to name, "family_name" to name)))).json().path("account")
+        assertEquals(name to name, longest.path("firstName").asString() to longest.path("lastName").asString())
     }
 
     @Test
@@ -335,7 +386,9 @@ class SignInHttpTest : OidcHttpTest() {
     fun `nothing sign-in sends or gets reaches the log`(output: CapturedOutput) {
         val start = output.all.length
         val started = start()
-        provider.idTokenClaims = idToken(started.nonce)
+        val names = mapOf("given_name" to "Quillon", "family_name" to "Marrowby")
+        provider.idTokenClaims = idToken(started.nonce, names)
+        provider.userinfo += names
         val callback = callback(answered(started, code = "fake-code-77", issuer = provider.issuer), started.cookie)
         val first = assertNotNull(value(callback, SESSION_COOKIE))
         clock.now = clock.now.plus(Duration.ofMinutes(5))
@@ -352,7 +405,9 @@ class SignInHttpTest : OidcHttpTest() {
         val secrets = listOf(
             OidcFixtures.CLIENT_SECRET, SESSION_SECRET, "fake-code-7", "fake-refresh-token", "fake-access-token", "fake-other-nonce",
             started.state, started.nonce, started.cookie, again.state, again.cookie, first, second, OidcFixtures.SUB, "premium@example.com",
+            "Quillon", "Marrowby",
         )
+        assertEquals("Quillon", opened(second)?.firstName)
         assertEquals(emptyList(), OddRequests.leaks(log, secrets))
         assertTrue("Sign-in refused the provider's ID token: nonce is not the one sent." in log, log)
         assertTrue(OddRequests.warnings(log).size == 3, OddRequests.warnings(log).joinToString("\n"))

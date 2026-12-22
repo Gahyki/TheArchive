@@ -29,8 +29,8 @@ import { CreateUploadRequest, UploadGrantResponse } from "../../web/src/contract
 import { storeUrl, webUrl } from "../ports.ts";
 import { PDF, PNG, silentMp3 } from "./media.ts";
 
-export const owner: Account = { sub: "test:owner", email: "owner@example.com", role: "owner" };
-export const premium: Account = { sub: "test:premium", email: "premium@example.com", role: "premium" };
+export const owner: Account = { sub: "test:owner", email: "owner@example.com", role: "owner", firstName: null, lastName: null };
+export const premium: Account = { sub: "test:premium", email: "premium@example.com", role: "premium", firstName: null, lastName: null };
 
 export const publicRoot: Folder = {
   id: PUBLIC_ROOT_FOLDER_ID,
@@ -84,6 +84,7 @@ export type ChunkFault =
 type Failure = { method: string; path: RegExp; status: number; code: ErrorCode; message: string; times: number };
 type Delay = { method: string; path: RegExp; ms: number };
 type Hold = { method: string; path: RegExp; times: number };
+type Gate = { method: string; path: RegExp; opened: Promise<void> };
 type ApiCall = { route: Route; request: Request; url: URL; id: string; account: Account };
 
 let ids = 5000;
@@ -138,6 +139,7 @@ export class MockArchive {
   failures: Failure[] = [];
   delays: Delay[] = [];
   holds: Hold[] = [];
+  gates: Gate[] = [];
   /** Assets per page when the request names no limit (the api's default). */
   pageSize = 100;
   /** Every request: "api GET /api/folders", "store PATCH /uploads/<id>"; and "store released <id>" for each release the store took. */
@@ -234,6 +236,16 @@ export class MockArchive {
     this.holds.push({ method, path, times });
   }
 
+  /** The next matching api or store request waits until the returned function is called, then is answered as usual. */
+  gate(method: string, path: RegExp): () => void {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    this.gates.push({ method, path, opened });
+    return open;
+  }
+
   /** Every view grant handed out so far stops working, as if they all ran out now. */
   expireViewGrants(): void {
     for (let grant = 1; grant <= this.grants; grant += 1) {
@@ -268,6 +280,11 @@ export class MockArchive {
         this.holds.splice(this.holds.indexOf(hold), 1);
       }
       return;
+    }
+    const gate = this.gates.find((entry) => entry.method === method && entry.path.test(url.pathname));
+    if (gate) {
+      this.gates.splice(this.gates.indexOf(gate), 1);
+      await gate.opened;
     }
     const delay = this.delays.find((entry) => entry.method === method && entry.path.test(url.pathname));
     if (delay) {

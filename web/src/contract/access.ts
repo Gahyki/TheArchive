@@ -7,6 +7,8 @@ import { type Folder, SYSTEM_SUB, type Visibility } from "./folders.js";
 
 export type FolderRef = Pick<Folder, "id" | "parentId" | "visibility" | "ownerSub">;
 export type AssetRef = Pick<Asset, "id" | "folderId" | "uploaderSub">;
+/** All a decision may read of an account: never its email or names. */
+export type AccountRef = Pick<Account, "sub" | "role">;
 
 export type FolderAction = "list" | "upload" | "rename-folder" | "move-folder" | "delete-folder";
 export type AssetAction = "view" | "tag" | "rename" | "move" | "delete";
@@ -41,8 +43,8 @@ export type AccessDecision = { allowed: true } | { allowed: false; reason: Acces
 
 export interface AccessPolicy {
   /** Whether the account may use Archive at all. */
-  admits(account: Account): boolean;
-  can(account: Account, request: AccessRequest): AccessDecision;
+  admits(account: AccountRef): boolean;
+  can(account: AccountRef, request: AccessRequest): AccessDecision;
 }
 
 const ALLOWED: AccessDecision = { allowed: true };
@@ -52,7 +54,7 @@ function deny(reason: AccessDenial): AccessDecision {
 }
 
 /** Owner and premium accounts. SYSTEM_SUB owns the public root, so no account may carry it. */
-export function admits(account: Account): boolean {
+export function admits(account: AccountRef): boolean {
   return ARCHIVE_ROLES.includes(account.role) && account.sub !== SYSTEM_SUB;
 }
 
@@ -60,7 +62,7 @@ export function admits(account: Account): boolean {
  * Public: every admitted account. Private: only its owner, whatever the role. Shared: only its owner too, until
  * share lists exist. Upload follows the same rule.
  */
-function isVisible(account: Account, folder: FolderRef): boolean {
+function isVisible(account: AccountRef, folder: FolderRef): boolean {
   switch (folder.visibility) {
     case "public":
       return true;
@@ -70,11 +72,11 @@ function isVisible(account: Account, folder: FolderRef): boolean {
   }
 }
 
-function mayManage(account: Account, creatorSub: string): boolean {
+function mayManage(account: AccountRef, creatorSub: string): boolean {
   return creatorSub === account.sub || account.role === "owner";
 }
 
-function decideFolder(account: Account, action: FolderAction, folder: FolderRef): AccessDecision {
+function decideFolder(account: AccountRef, action: FolderAction, folder: FolderRef): AccessDecision {
   if (!isVisible(account, folder)) {
     return deny("not-visible");
   }
@@ -95,7 +97,7 @@ function decideFolder(account: Account, action: FolderAction, folder: FolderRef)
 }
 
 /** Roots have no parent, so this never makes one; private and shared roots come with their own work. */
-function decideCreateFolder(account: Account, parent: FolderRef, visibility: Visibility): AccessDecision {
+function decideCreateFolder(account: AccountRef, parent: FolderRef, visibility: Visibility): AccessDecision {
   if (!isVisible(account, parent)) {
     return deny("not-visible");
   }
@@ -109,7 +111,7 @@ function decideCreateFolder(account: Account, parent: FolderRef, visibility: Vis
   return parent.visibility === visibility ? ALLOWED : deny("not-permitted");
 }
 
-function decideAsset(account: Account, action: AssetAction, asset: AssetRef, folder: FolderRef): AccessDecision {
+function decideAsset(account: AccountRef, action: AssetAction, asset: AssetRef, folder: FolderRef): AccessDecision {
   if (asset.folderId !== folder.id || !isVisible(account, folder)) {
     return deny("not-visible");
   }
@@ -135,7 +137,7 @@ function unknownAction(_action: never): AccessDecision {
  * folder in an asset request must be the asset's own folder; anything else
  * is refused as not visible.
  */
-export function can(account: Account, request: AccessRequest): AccessDecision {
+export function can(account: AccountRef, request: AccessRequest): AccessDecision {
   if (!admits(account)) {
     return deny("not-admitted");
   }

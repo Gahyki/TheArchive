@@ -24,6 +24,12 @@ object OidcFixtures {
     const val SUB = "user_123"
     const val REDIRECT_URL = "http://127.0.0.1:4720/api/auth/callback"
 
+    /** The longest name the api keeps, in letters of 3 bytes each in JSON. */
+    val LONGEST_NAME = "\u540d".repeat(AccountRules.NAME_MAX_LENGTH)
+
+    /** An email whose session cookie fits without names, but not with LONGEST_NAME as both. */
+    val EMAIL_WITHOUT_ROOM_FOR_LONGEST_NAMES = "a".repeat(2388) + "@example.com"
+
     val key: KeyPair = rsa(2048)
     val otherKey: KeyPair = rsa(2048)
 

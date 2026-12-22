@@ -2,12 +2,12 @@ const focusRing = "focus:outline-hidden focus-visible:ring-1 focus-visible:ring-
 
 export const buttonClass = `inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-white/15 px-4 text-[11px] uppercase tracking-[0.2em] text-white/80 transition hover:border-white/40 hover:text-white disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
 
+/** buttonClass for a button kept focusable while busy (aria-disabled): dimmed, or under forced colors GrayText, not dimmed. */
+export const busyButtonClass = `${buttonClass} aria-disabled:not-forced-colors:opacity-40 aria-disabled:forced-colors:border-[color:GrayText] aria-disabled:forced-colors:text-[color:GrayText]`;
+
 export const primaryButtonClass = `inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-white bg-white px-4 text-[11px] uppercase tracking-[0.2em] text-black transition hover:bg-white/85 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
 
 export const dangerButtonClass = `inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-rose-400/50 px-4 text-[11px] uppercase tracking-[0.2em] text-rose-200 transition hover:border-rose-300 hover:text-rose-100 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
-
-/** A small text button for the header: on phones it shares the title's line. */
-export const quietButtonClass = `inline-flex min-h-6 items-center text-[11px] uppercase tracking-[0.2em] text-white/70 transition hover:text-white disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
 
 export const iconButtonClass = `inline-flex size-10 shrink-0 items-center justify-center rounded-full text-white/60 transition hover:text-white disabled:pointer-events-none disabled:opacity-40 ${focusRing}`;
 

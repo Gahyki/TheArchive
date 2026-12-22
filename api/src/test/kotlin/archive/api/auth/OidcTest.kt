@@ -22,6 +22,26 @@ class OidcTest {
     }
 
     @Test
+    fun `the profile scope's given_name and family_name become the account's names, and any other shape is no name, never a refusal`() {
+        val named = claims + mapOf(Oidc.GIVEN_NAME_CLAIM to "Robin", Oidc.FAMILY_NAME_CLAIM to "Example")
+        assertEquals(Account("user_123", "premium@example.com", Role.PREMIUM, "Robin", "Example"), Oidc.accountFrom(named))
+        for (odd in listOf(
+            named - Oidc.GIVEN_NAME_CLAIM,
+            named - Oidc.FAMILY_NAME_CLAIM,
+            named + (Oidc.GIVEN_NAME_CLAIM to 7),
+            named + (Oidc.FAMILY_NAME_CLAIM to listOf("Example")),
+            named + (Oidc.GIVEN_NAME_CLAIM to true),
+            named + (Oidc.GIVEN_NAME_CLAIM to null),
+            named + (Oidc.GIVEN_NAME_CLAIM to ""),
+            named + (Oidc.FAMILY_NAME_CLAIM to "   "),
+            named + (Oidc.GIVEN_NAME_CLAIM to "x".repeat(101)),
+            named + mapOf("name" to "Robin Example", "first_name" to "Robin", "last_name" to "Example") - Oidc.GIVEN_NAME_CLAIM,
+        )) {
+            assertEquals(Account("user_123", "premium@example.com", Role.PREMIUM), Oidc.accountFrom(odd), odd.toString())
+        }
+    }
+
+    @Test
     fun `a missing claim, an unverified email or an unknown role is refused`() {
         for (bad in listOf(
             claims - Oidc.ROLE_CLAIM,

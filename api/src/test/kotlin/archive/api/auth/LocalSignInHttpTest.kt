@@ -97,7 +97,7 @@ class OwnerSignInHttpTest : LocalSignInHttpTest() {
     fun `a browser on this machine is signed in as the configured account`() {
         val me = http.get("/api/me")
         assertEquals(200, me.status)
-        assertEquals("""{"account":{"sub":"dev:owner@example.com","email":"owner@example.com","role":"owner"}}""", me.text)
+        assertEquals("""{"account":{"sub":"dev:owner@example.com","email":"owner@example.com","role":"owner","firstName":null,"lastName":null}}""", me.text)
         assertEquals(200, raw("GET", "/api/me", "Host" to "localhost:$port").status)
         assertEquals(200, http.get("/api/status").status)
     }

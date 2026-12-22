@@ -5,7 +5,7 @@ import type { Account } from "../src/contract/accounts.js";
 import { assetMoveTargets, assetRights, folderMoveTargets, folderRights } from "../src/lib/rights.js";
 import { asset, folder, publicRoot } from "./fixtures.js";
 
-const account: Account = { sub: "test:premium", email: "premium@example.com", role: "premium" };
+const account: Account = { sub: "test:premium", email: "premium@example.com", role: "premium", firstName: null, lastName: null };
 
 function recordingPolicy(allow: (request: AccessRequest) => boolean) {
   const requests: AccessRequest[] = [];

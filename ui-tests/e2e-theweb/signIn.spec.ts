@@ -1,14 +1,20 @@
 import { randomBytes } from "node:crypto";
-import { type APIResponse, type Browser, type BrowserContext, expect, type Page, type Response, test } from "@playwright/test";
+import { type APIResponse, type Browser, type BrowserContext, expect, type Locator, type Page, type Response, type Route, test } from "@playwright/test";
+import { accountButton, accountPanel, whoIn } from "../accountPanel.ts";
 import { clientSecret, NeverLogged, openCookie, SESSION_COOKIE, STATE_COOKIE } from "./archive.ts";
 import { ARCHIVE_WEB, CALLBACK, ISSUER, SERVER_LOGS, SLOW, THEWEB_APP } from "./sites.ts";
 import {
   type Account,
+  fullName,
   giveAddress,
+  type Names,
   newMember,
   newPremium,
+  openAccountAtTheWeb,
+  REGISTERED_NAMES,
   readOwner,
   refreshAtTheWeb,
+  setNamesAtTheWeb,
   setRole,
   signInAtTheWeb,
   signOutAtTheWeb,
@@ -19,8 +25,17 @@ test.describe.configure({ mode: "serial" });
 const SIGNED_OUT_NOTE = "You signed out of Archive. You may still be signed in at app.gahyki.com.";
 const FAILED = "Sign-in didn't work. Try again.";
 const ME = `${ARCHIVE_WEB}/api/me`;
+/** The owner's names, saved at TheWeb, which made the owner with none. */
+const OWNER_NAMES: Names = { firstName: "Grace-Wynnefield", lastName: "Hopper-Thornbury" };
+/** A premium account's names after a change at TheWeb. */
+const RENAMED: Names = { firstName: "Augusta-Ravenhill", lastName: "King-Ashcombefield" };
+/** Every name the run gives TheWeb; display-only, so no log may hold them either. */
+const NAMES = [REGISTERED_NAMES, OWNER_NAMES, RENAMED].flatMap(({ firstName, lastName }) => [firstName, lastName]);
 
 const never = new NeverLogged();
+for (const name of NAMES) {
+  never.add("a name", name);
+}
 /** Set-Cookie values still being read from answers; the log check waits for them. */
 const reading: Promise<void>[] = [];
 /** Uncaught errors in any page at either site: each test fails on them, as the Archive's other specs do. */
@@ -113,11 +128,72 @@ async function signIn(page: Page, account: Account): Promise<Response> {
   return callback;
 }
 
-async function signOutOfArchive(page: Page, where: "banner" | "main"): Promise<void> {
+/**
+ * The Archive's Account panel says who is signed in as app.gahyki.com's Account tab does: `lines` in both, read from
+ * TheWeb's landing in another page of the same browser, and the Archive's Sign out reads the email.
+ */
+async function expectSameAccount(context: BrowserContext, page: Page, email: string, lines: string[]): Promise<void> {
+  await accountButton(page).click();
+  const panel = accountPanel(page);
+  await expect(whoIn(panel, email)).toHaveText(lines);
+  await expect(panel.getByRole("button", { name: "Sign out" })).toHaveAccessibleDescription(email);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  const theWeb = await context.newPage();
+  try {
+    await expect(whoIn(await openAccountAtTheWeb(theWeb), email)).toHaveText(lines);
+  } finally {
+    await theWeb.close();
+  }
+}
+
+/**
+ * The status line under `panel`'s Sign out while it is out, read with the page's sign-out held, which is then dropped
+ * unsent, so nobody signs out.
+ */
+async function signingOutLine(page: Page, panel: Locator): Promise<string> {
+  let hold: (route: Route) => void = () => {};
+  const held = new Promise<Route>((resolve) => {
+    hold = resolve;
+  });
+  await page.route("**/api/auth/sign-out", (route) => hold(route), { times: 1 });
+  await panel.getByRole("button", { name: "Sign out" }).click();
+  const route = await held;
+  const status = panel.getByRole("status");
+  await expect(status).not.toHaveText("");
+  const line = (await status.textContent()) ?? "";
+  await route.abort();
+  return line;
+}
+
+/** The Archive's panel says what app.gahyki.com's says under Sign out while it is out. */
+async function expectSameSigningOut(context: BrowserContext, page: Page): Promise<void> {
+  const theWeb = await context.newPage();
+  let line: string;
+  try {
+    line = await signingOutLine(theWeb, await openAccountAtTheWeb(theWeb));
+  } finally {
+    await theWeb.close();
+  }
+  await accountButton(page).click();
+  expect(await signingOutLine(page, accountPanel(page))).toBe(line);
+  // The dropped sign-out's error first: after Escape it would open the panel again.
+  await expect(accountPanel(page).getByRole("alert")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(accountPanel(page)).toBeHidden();
+}
+
+/** The header's Account button opens the panel with Sign out; the refused screen has its own. */
+async function signOutOfArchive(page: Page, where: "account" | "main"): Promise<void> {
   const answer = page.waitForResponse((response) => response.url() === `${ARCHIVE_WEB}/api/auth/sign-out`);
-  await page.getByRole(where).getByRole("button", { name: "Sign out" }).click();
+  if (where === "account") {
+    await accountButton(page).click();
+  }
+  const place = where === "account" ? accountPanel(page) : page.getByRole("main");
+  await place.getByRole("button", { name: "Sign out" }).click();
   expect((await answer).status()).toBe(204);
   await expect(page.getByRole("main").getByText(SIGNED_OUT_NOTE)).toBeVisible();
+  await expect(accountButton(page)).toHaveCount(0);
 }
 
 async function me(page: Page): Promise<APIResponse> {
@@ -136,7 +212,7 @@ test.describe("a premium account", () => {
     await context.close();
   });
 
-  test("signs in through TheWeb's sign-in and comes back signed in, with one session cookie and none of TheWeb's", async ({
+  test("signs in through TheWeb's sign-in and comes back signed in, its Account panel showing what app.gahyki.com's Account tab shows (the first and last name, the email and Premium, and the line under Sign out while it is out), with one session cookie and none of TheWeb's", async ({
     request,
   }) => {
     const account = await newPremium(request);
@@ -144,10 +220,12 @@ test.describe("a premium account", () => {
     await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
     const callback = await signIn(page, account);
     await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
-    await expect(page.getByRole("banner").getByText(account.email, { exact: true })).toBeVisible();
+    // The names from TheWeb's profile scope.
+    await expectSameAccount(context, page, account.email, [fullName(REGISTERED_NAMES), account.email, "Premium"]);
+    await expectSameSigningOut(context, page);
     const answer = await me(page);
     expect(answer.status()).toBe(200);
-    expect((await answer.json()).account).toMatchObject({ email: account.email, role: "premium" });
+    expect((await answer.json()).account).toMatchObject({ email: account.email, role: "premium", ...REGISTERED_NAMES });
 
     expect(callback.status()).toBe(303);
     expect(callback.headers().location).toBe("/");
@@ -165,14 +243,14 @@ test.describe("a premium account", () => {
     expect(cookie?.expires).toBeGreaterThan(now + 86_400 - 300);
     expect(cookie?.expires).toBeLessThanOrEqual(now + 86_400 + 60);
     const held = openCookie(cookie?.value ?? "", "session", SESSION_COOKIE);
-    expect(Object.keys(held).sort()).toEqual(["email", "role", "roleReadAt", "rt", "signedInAt", "sub"]);
-    expect(held).toMatchObject({ email: account.email, role: "premium" });
+    expect(Object.keys(held).sort()).toEqual(["email", "firstName", "lastName", "role", "roleReadAt", "rt", "signedInAt", "sub"]);
+    expect(held).toMatchObject({ email: account.email, role: "premium", ...REGISTERED_NAMES });
   });
 
   test("signs out of the Archive alone: its tokens are revoked at TheWeb, 401 from then on, and the page says app.gahyki.com may still be signed in", async () => {
     const [cookie] = await context.cookies(ARCHIVE_WEB);
     const refreshToken = openCookie(cookie?.value ?? "", "session", SESSION_COOKIE).rt as string;
-    await signOutOfArchive(page, "banner");
+    await signOutOfArchive(page, "account");
     expect(await archiveCookies(context)).toEqual([]);
     expect((await me(page)).status()).toBe(401);
     // The api answers 204 whatever TheWeb said; TheWeb refusing the session's last refresh token shows the revoke happened.
@@ -191,7 +269,7 @@ test.describe("a premium account", () => {
     await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
     expect(shown.filter((origin) => origin === THEWEB_APP)).toEqual([]);
     expect(((await (await me(page)).json()) as { account: { role: string } }).account.role).toBe("premium");
-    await signOutOfArchive(page, "banner");
+    await signOutOfArchive(page, "account");
   });
 
   test("a callback whose state isn't the one it started with signs nobody in, and its state cookie is gone after one try", async () => {
@@ -206,7 +284,7 @@ test.describe("a premium account", () => {
       response_type: "code",
       client_id: "archive",
       redirect_uri: CALLBACK,
-      scope: "openid email",
+      scope: "openid email profile",
       code_challenge_method: "S256",
     });
     never.add("a state", authorize.searchParams.get("state"));
@@ -235,13 +313,26 @@ test.describe("a premium account", () => {
   });
 });
 
-test("the owner signs in as the owner", async ({ browser }) => {
+test("the owner signs in as the owner, with no name in the Account panel until both are set at TheWeb, then with them, as on app.gahyki.com", async ({
+  browser,
+}) => {
   const { context, page } = await newSite(browser);
+  const owner = readOwner();
   try {
     await page.goto("/");
-    await signIn(page, readOwner());
+    await signIn(page, owner);
     await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
-    expect(((await (await me(page)).json()) as { account: { role: string } }).account.role).toBe("owner");
+    // TheWeb's fixture makes the owner with no names.
+    expect((await (await me(page)).json()).account).toMatchObject({ role: "owner", firstName: null, lastName: null });
+    await expectSameAccount(context, page, owner.email, [owner.email, "Owner"]);
+
+    await setNamesAtTheWeb(page, OWNER_NAMES);
+    await signOutOfArchive(page, "account");
+    // TheWeb's sign-in is still live, so this goes straight through, with the names in the new ID token.
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+    await expectSameAccount(context, page, owner.email, [fullName(OWNER_NAMES), owner.email, "Owner"]);
+    expect((await (await me(page)).json()).account).toMatchObject({ role: "owner", ...OWNER_NAMES });
   } finally {
     await context.close();
   }
@@ -264,7 +355,7 @@ test("a member gets a session, then the refused screen and its Sign out", async 
   }
 });
 
-test("once a role is 5 minutes old it is read again: a live sign-in goes on with a new cookie, one signed out at TheWeb ends, and so does one made a member", async ({
+test("once a role is 5 minutes old it is read again: a live sign-in goes on with a new cookie and the names TheWeb has by then, one signed out at TheWeb ends, and so does one made a member", async ({
   browser,
   request,
 }) => {
@@ -288,19 +379,27 @@ test("once a role is 5 minutes old it is read again: a live sign-in goes on with
       readAt = Math.max(readAt, Number((await held(context)).roleReadAt));
     }
     const before = await held(kept.context);
+    await setNamesAtTheWeb(kept.page, RENAMED);
     await signOutAtTheWeb(ended.page);
     await setRole(accounts[2]?.email ?? "", "member");
-    // Within the 5 minutes the role read at sign-in still counts.
+    // Within the 5 minutes the role and the names read at sign-in still count.
+    expect((await (await me(kept.page)).json()).account).toMatchObject(REGISTERED_NAMES);
     expect((await me(ended.page)).status()).toBe(200);
     expect((await me(demoted.page)).status()).toBe(200);
     await ended.page.waitForTimeout(Math.max(0, (readAt + 5 * 60 + 10) * 1000 - Date.now()));
 
-    expect((await me(kept.page)).status()).toBe(200);
+    const read = await me(kept.page);
+    expect(read.status()).toBe(200);
+    expect((await read.json()).account).toMatchObject(RENAMED);
     const after = await held(kept.context);
     never.add("a refresh token", after.rt as string);
     expect(after.rt).not.toBe(before.rt);
     expect(Number(after.roleReadAt)).toBeGreaterThan(Number(before.roleReadAt));
-    expect(after).toMatchObject({ sub: before.sub, email: before.email, role: "premium", signedInAt: before.signedInAt });
+    expect(after).toMatchObject({ sub: before.sub, email: before.email, role: "premium", signedInAt: before.signedInAt, ...RENAMED });
+    await kept.page.reload();
+    await expect(kept.page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+    const email = String(before.email);
+    await expectSameAccount(kept.context, kept.page, email, [fullName(RENAMED), email, "Premium"]);
 
     expect((await me(ended.page)).status()).toBe(401);
     expect(await archiveCookies(ended.context)).toEqual([]);
@@ -317,11 +416,13 @@ test("once a role is 5 minutes old it is read again: a live sign-in goes on with
   }
 });
 
-test("neither server's log holds a secret, a code, a state, a nonce, a verifier, a token or a cookie", async () => {
+test("neither server's log holds a secret, a code, a state, a nonce, a verifier, a token, a cookie or a name", async () => {
   await Promise.all(reading);
   const kinds = new Set(never.values.map((entry) => entry.kind));
   for (const kind of ["a code", "a state", "a nonce", "a PKCE verifier", "a refresh token", "a cookie", "client-secret", "session-secret"]) {
     expect(kinds.has(kind), kind).toBe(true);
   }
+  // NeverLogged drops values too short to look for; every name is long enough.
+  expect(never.values.filter((entry) => entry.kind === "a name").map((entry) => entry.value)).toEqual(NAMES);
   expect(never.foundIn(SERVER_LOGS)).toEqual([]);
 });

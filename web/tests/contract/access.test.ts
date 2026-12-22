@@ -29,7 +29,7 @@ type AccessCase = {
 };
 
 type AccessCases = {
-  accounts: Record<string, Account>;
+  accounts: Record<string, Pick<Account, "sub" | "email" | "role">>;
   folders: Record<string, FolderRef>;
   assets: Record<string, AssetRef>;
   admits: { account: string; admits: boolean }[];
@@ -81,6 +81,20 @@ describe("the shared access cases", () => {
             decision(entry.expected),
             `${entry.why}: ${accountName} ${action}`,
           );
+        }
+      }
+    }
+  });
+
+  test("names are never part of a decision", () => {
+    const withNames = (name: string): Account => ({ ...named(shared.accounts, name), firstName: "Robin", lastName: "Example" });
+    for (const entry of shared.admits) {
+      assert.equal(admits(withNames(entry.account)), entry.admits, entry.account);
+    }
+    for (const entry of shared.cases) {
+      for (const accountName of entry.accounts) {
+        for (const action of entry.actions) {
+          assert.deepEqual(can(withNames(accountName), request(entry, action)), decision(entry.expected), `${entry.why}: ${accountName} ${action}`);
         }
       }
     }

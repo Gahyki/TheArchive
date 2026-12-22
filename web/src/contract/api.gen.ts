@@ -340,11 +340,16 @@ export interface components {
          * @enum {string}
          */
         Role: "owner" | "premium" | "member";
+        /** @description A first or last name from the provider's profile scope. Shown, never checked. */
+        AccountName: string;
+        /** @description firstName and lastName are both null unless the provider sent both (given_name and family_name) and the api kept them. It drops both when either is blank, over 100 characters or holds a control character or a lone surrogate, or when the two would make the session cookie too long. */
         Account: {
             sub: string;
             /** Format: email */
             email: string;
             role: components["schemas"]["Role"];
+            firstName: components["schemas"]["AccountName"] | null;
+            lastName: components["schemas"]["AccountName"] | null;
         };
         MeResponse: {
             account: components["schemas"]["Account"];

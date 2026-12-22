@@ -1,3 +1,4 @@
+import { accountButton } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
 import { owner } from "./mock/archive.ts";
 
@@ -21,18 +22,23 @@ test("loading states say what is loading", async ({ page, archive, isMobile }) =
   await expect(page.locator("[data-pc-state]")).toHaveCount(0);
 });
 
-test("the header shows the account, and the empty details column says nothing opens until View", async ({ page, archive, isMobile }) => {
+test("the header's Account button shows the account, and the empty details column says nothing opens until View", async ({
+  page,
+  archive,
+  isMobile,
+}) => {
   archive.asset("beach.jpg");
   await page.goto("/");
   await expect(page.getByRole("button", { name: /beach\.jpg/ })).toBeVisible();
   const email = page.getByRole("banner").getByText(owner.email);
   const empty = page.getByRole("complementary", { name: "Details" });
-  await expect(email).toHaveCount(1);
+  await expect(email).toBeHidden();
+  await accountButton(page).click();
+  await expect(email).toBeVisible();
+  await page.keyboard.press("Escape");
   if (isMobile) {
-    await expect(email).toBeHidden();
     await expect(empty).toHaveCount(0);
   } else {
-    await expect(email).toBeVisible();
     await expect(empty).toHaveText("Select a file to see its details. Nothing opens until you press View.");
     await page.getByRole("button", { name: /beach\.jpg/ }).click();
     await expect(empty).toHaveCount(0);

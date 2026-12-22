@@ -130,7 +130,7 @@ class SpecRulesTest {
             OpenApiSpec.api to mapOf(
                 "HealthResponse" to """{"status":"ok"}""",
                 "StatusResponse" to """{"state":"on","checkedAt":"$time","maxAgeSeconds":60}""",
-                "MeResponse" to """{"account":{"sub":"s","email":"a@example.com","role":"owner"}}""",
+                "MeResponse" to """{"account":{"sub":"s","email":"a@example.com","role":"owner","firstName":"Sam","lastName":"Example"}}""",
                 "FolderListResponse" to """{"folders":[$folder]}""",
                 "Folder" to folder,
                 "AssetListResponse" to """{"folder":$folder,"assets":[$asset],"nextCursor":null}""",

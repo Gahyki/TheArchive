@@ -32,6 +32,17 @@ class ArchiveAccessTest {
     }
 
     @Test
+    fun `names are never part of a decision`() {
+        val named = { account: Account -> account.copy(firstName = "Robin", lastName = "Example") }
+        for (case in AccessCases.cases) {
+            assertEquals(case.expected, ArchiveAccess.can(named(case.account), case.request), "${case.why}: ${case.account.sub} ${case.request}")
+        }
+        for (entry in AccessCases.admits) {
+            assertEquals(entry.admits, ArchiveAccess.admits(named(entry.account)), entry.account.sub)
+        }
+    }
+
+    @Test
     fun `the api's policy is this one`() {
         assertSame(ArchiveAccess, AccessConfig().accessPolicy())
     }

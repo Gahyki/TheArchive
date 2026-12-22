@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { accountButton, accountPanel } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
 import { owner } from "./mock/archive.ts";
 
@@ -107,6 +108,25 @@ test("the signed-out, refused and didn't-load screens are readable", async ({ pa
   archive.fail("GET", /^\/api\/me$/, 500, "internal", "Down.");
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Archive didn't load" })).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+});
+
+test("the header's account panel is readable: the name, the email, the role, Signing out… and a failed Sign out", async ({
+  page,
+  archive,
+}) => {
+  archive.account = { ...owner, firstName: "Robin", lastName: "Example" };
+  archive.fail("POST", /^\/api\/auth\/sign-out$/, 500, "internal", "Down.");
+  const release = archive.gate("POST", /^\/api\/auth\/sign-out$/);
+  await page.goto("/");
+  await accountButton(page).click();
+  const panel = accountPanel(page);
+  await panel.getByRole("button", { name: "Sign out" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Signing out…");
+  expect(await lowContrast(page)).toEqual([]);
+  release();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByText("Robin Example")).toBeVisible();
   expect(await lowContrast(page)).toEqual([]);
 });
 

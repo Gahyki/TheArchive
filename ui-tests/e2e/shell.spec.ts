@@ -1,3 +1,4 @@
+import { accountButton, accountPanel, whoIn } from "../accountPanel.ts";
 import { storeUrl } from "../ports.ts";
 import { checked, expect, test } from "./support.ts";
 
@@ -25,6 +26,18 @@ test("the landing page loads under the strict CSP, and the PC status shows", asy
   await expect(page.getByRole("navigation", { name: "Folders" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveText(/^(Your PC is (on|off)|PC status not checked yet)$/);
   expect(statusCalls).toEqual([200]);
+});
+
+test("the Account button shows local sign-in's account from the real api: its email and role, and no name", async ({ watched: page }) => {
+  await page.goto("/");
+  const me = await checked(page.request.get("/api/me"), "api me");
+  expect(await me.json()).toEqual({
+    account: { sub: "dev:owner@example.com", email: "owner@example.com", role: "owner", firstName: null, lastName: null },
+  });
+  await accountButton(page).click();
+  const panel = accountPanel(page);
+  await expect(whoIn(panel, "owner@example.com")).toHaveText(["owner@example.com", "Owner"]);
+  await expect(panel.getByRole("button", { name: "Sign out" })).toHaveAccessibleDescription("owner@example.com");
 });
 
 test("the api answers through the app's /api proxy, and the store answers health", async ({ watched: page, request }) => {
