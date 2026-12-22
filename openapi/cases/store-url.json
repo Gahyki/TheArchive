@@ -3,6 +3,7 @@
   "publicHttps": [
     { "value": "https://store.example.com", "origin": "https://store.example.com" },
     { "value": " https://Store.Example.com/ ", "origin": "https://store.example.com" },
+    { "value": "\thttps://store.example.com/\r\n", "origin": "https://store.example.com" },
     { "value": "https://store.example.com//", "origin": "https://store.example.com" },
     { "value": "https://store.example.com:8443", "origin": "https://store.example.com:8443" },
     { "value": "https://store.example.com:443", "origin": "https://store.example.com" },

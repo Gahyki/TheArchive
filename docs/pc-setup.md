@@ -441,7 +441,12 @@ The web:
   there.
 
 Only `main` deploys: push a throwaway branch, check that Deployments shows
-nothing for it, then delete the branch.
+nothing for it, then delete the branch. If a deployment shows up for it,
+Vercel isn't reading `git.deploymentEnabled` from `vercel.ts`, and every
+branch push builds a Preview, with no settings (the table above). Delete
+that deployment, and turn branch builds off in the project's Git settings
+before pushing another branch (not verified how, for a project with
+services).
 
 Sign-in, in a browser:
 
