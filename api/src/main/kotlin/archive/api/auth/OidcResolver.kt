@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
  * read less than 5 minutes ago is taken as it is. Otherwise the role is read
  * again before answering: the refresh grant, then userinfo with the new
  * access token, which must name the same sub, and whose names replace the
- * cookie's (a name changed or removed there shows). A clear no (invalid_grant,
+ * cookie's (its answers follow a name changed or removed there; an open
+ * page shows it once it loads again). A clear no (invalid_grant,
  * userinfo refused, another sub, claims accountFrom refuses, a member role)
  * ends the session at once; no answer, a timeout, a 5xx or a 429 gets one
  * more try (one for the whole read, refresh and userinfo together), all

@@ -279,6 +279,12 @@ discovery=$(curl -s --max-time 10 --resolve "app.localhost:$THEWEB_PREVIEW_PORT:
 case "$discovery" in *'"issuer":"'"$ISSUER"'"'*) provider=0 ;; *) provider=1 ;; esac
 [ $provider -eq 0 ] || echo "TheWeb's discovery document isn't there: is its OpenID Connect provider on? See $LOGS/theweb-fixture.log" >&2
 step theweb-provider $provider || finish
+# The Archive asks for the profile scope's names; a provider without it would sign in with none, and fail only at
+# the specs' first name check.
+scopes=$(printf %s "$discovery" | grep -o '"scopes_supported":\[[^]]*\]')
+case "$scopes" in *'"profile"'*) profile=0 ;; *) profile=1 ;; esac
+[ $profile -eq 0 ] || echo "TheWeb's provider has no profile scope, which the Archive's names need: its HEAD needs Gahyki/TheWeb#69" >&2
+step theweb-profile $profile || finish
 
 (
   keep_env

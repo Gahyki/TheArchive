@@ -1,3 +1,4 @@
+import { accountButton, accountPanel } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
 import { premium } from "./mock/archive.ts";
 import { webUrl } from "./ports.ts";
@@ -38,8 +39,8 @@ test("Sign out in the account panel ends the session: the status stops, and the 
   archive.account = premium;
   await page.goto("/");
   await expect(page.getByRole("status")).toHaveText("Your PC is on");
-  await page.getByRole("banner").getByRole("button", { name: "Account", exact: true }).click();
-  await page.getByRole("region", { name: "Account" }).getByRole("button", { name: "Sign out" }).press("Enter");
+  await accountButton(page).click();
+  await accountPanel(page).getByRole("button", { name: "Sign out" }).press("Enter");
   // The button is gone, so the focus goes to the heading, and a screen reader hears the note.
   await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeFocused();
   await expect(page.locator('[aria-live="polite"]')).toHaveText(SIGNED_OUT_NOTE);
@@ -70,8 +71,8 @@ test("a sign-in notice from a load that was signed in anyway doesn't show after 
   await page.goto("/#sign-in=failed");
   await expect(page.getByRole("status")).toHaveText("Your PC is on");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: "Account", exact: true }).click();
-  await page.getByRole("region", { name: "Account" }).getByRole("button", { name: "Sign out" }).click();
+  await accountButton(page).click();
+  await accountPanel(page).getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("main").getByText(SIGNED_OUT_NOTE)).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
@@ -79,8 +80,8 @@ test("a sign-in notice from a load that was signed in anyway doesn't show after 
 test("a sign-out the api didn't take says why in the account panel, which stays open, and keeps the library", async ({ page, archive }) => {
   archive.fail("POST", /^\/api\/auth\/sign-out$/, 500, "internal", "Down.");
   await page.goto("/");
-  await page.getByRole("button", { name: "Account", exact: true }).click();
-  const panel = page.getByRole("region", { name: "Account" });
+  await accountButton(page).click();
+  const panel = accountPanel(page);
   await panel.getByRole("button", { name: "Sign out" }).click();
   await expect(panel.getByRole("alert")).toHaveText("Something went wrong. Try again.");
   await expect(panel).toBeVisible();

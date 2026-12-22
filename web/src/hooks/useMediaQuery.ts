@@ -11,8 +11,5 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
-/** Matches Tailwind's sm breakpoint: wider than a phone. */
-export const SMALL_QUERY = "(min-width: 40rem)";
-
 /** Matches Tailwind's lg breakpoint: the details panel sits beside the list. */
 export const WIDE_QUERY = "(min-width: 64rem)";

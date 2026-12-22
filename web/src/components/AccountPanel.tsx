@@ -1,17 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type Account, accountName, ROLE_LABELS } from "../contract/accounts.js";
-import { SMALL_QUERY, useMediaQuery } from "../hooks/useMediaQuery.js";
 import type { SignOut } from "../hooks/useSignOut.js";
+import { useAnnounce } from "./Announcer.js";
 import { SignOutError } from "./SessionGate.js";
-import { buttonClass, focusRingClass } from "./ui.js";
+import { busyButtonClass, focusRingClass } from "./ui.js";
 
 /** app.gahyki.com's status line while its Sign out is out. */
 const SIGNING_OUT = "Signing out…";
 
-/** A person, head over shoulders, in the glyphs' thin strokes. */
-function PersonGlyph({ size }: { size: number }) {
+/** A person, head over shoulders, in the glyphs' thin strokes; larger on phones, as its button is. */
+function PersonGlyph() {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="size-[22px] sm:size-[18px]" aria-hidden="true">
       <g fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round">
         <circle cx="12" cy="8.5" r="3.5" />
         <path d="M5 19.5c1.3-3.6 3.9-5.5 7-5.5s5.7 1.9 7 5.5" />
@@ -25,11 +25,12 @@ function PersonGlyph({ size }: { size: number }) {
  * when the account has both, the email, the role, then Sign out, which reads the email. Under them, as on
  * app.gahyki.com, a status line says "Signing out…" while Sign out is out; the answer clears it, and a failed one's
  * error takes its place. Escape, a click or tap outside, or focus moving to another control closes the panel. A
- * failed Sign out opens it, so the error shows, when focus is on the button, in the panel or nowhere; elsewhere the
- * panel could cover the focused control, so only screen readers hear the error until the panel opens.
+ * failed Sign out opens it, so the error shows, when focus is on the button, in the panel or nowhere. Elsewhere the
+ * panel could cover the focused control, and behind a phone's details the header is inert, so then the page's live
+ * region says that Sign out didn't work, and why, and the panel shows it once opened.
  */
 export function AccountPanel({ account, signOut }: { account: Account; signOut: SignOut }) {
-  const phone = !useMediaQuery(SMALL_QUERY);
+  const announce = useAnnounce();
   const panelId = useId();
   const emailId = useId();
   const errorId = useId();
@@ -38,18 +39,26 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
   const panelRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [lastError, setLastError] = useState(signOut.error);
+  // The last error, if the panel couldn't show it when it came.
   const [unseen, setUnseen] = useState<string | null>(null);
   if (signOut.error !== lastError) {
     setLastError(signOut.error);
     const active = document.activeElement;
-    if (signOut.error && (!active || active === document.body || rootRef.current?.contains(active))) {
+    // Focus on the button, in the panel or nowhere, and no phone's details over the header, which makes it inert.
+    const showable =
+      (!active || active === document.body || rootRef.current?.contains(active)) && !rootRef.current?.closest("[inert]");
+    if (signOut.error && showable) {
       setOpen(true);
     }
-    setUnseen(signOut.error);
+    setUnseen(showable ? null : signOut.error);
   }
-  if (open && unseen) {
-    setUnseen(null);
-  }
+
+  // The page's live region is outside the header, so it is heard while a phone's details cover the page too.
+  useEffect(() => {
+    if (unseen) {
+      announce(`Sign out didn't work. ${unseen}`);
+    }
+  }, [unseen, announce]);
 
   // An error that came while it was closed may sit below a short panel's fold.
   useLayoutEffect(() => {
@@ -105,7 +114,7 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
           open ? "border-white/40 bg-black/70 text-white" : "border-white/15 bg-black/50 text-white/70 hover:border-white/40 hover:text-white"
         }`}
       >
-        <PersonGlyph size={phone ? 22 : 18} />
+        <PersonGlyph />
       </button>
       <section
         ref={panelRef}
@@ -132,8 +141,7 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
                 signOut.signOut();
               }
             }}
-            // Under forced colors, aria-disabled is GrayText at full strength, not dimmed.
-            className={`${buttonClass} w-full aria-disabled:not-forced-colors:opacity-40 aria-disabled:forced-colors:border-[color:GrayText] aria-disabled:forced-colors:text-[color:GrayText] sm:w-auto sm:self-start`}
+            className={`${busyButtonClass} w-full sm:w-auto sm:self-start`}
           >
             Sign out
           </button>
@@ -144,11 +152,6 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
         </p>
         <SignOutError signOut={signOut} id={errorId} className="pt-4 sm:pt-3" />
       </section>
-      {unseen ? (
-        <p className="sr-only" role="alert">
-          {unseen}
-        </p>
-      ) : null}
     </div>
   );
 }

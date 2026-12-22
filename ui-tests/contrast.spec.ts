@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { accountButton, accountPanel } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
 import { owner } from "./mock/archive.ts";
 
@@ -116,21 +117,10 @@ test("the header's account panel is readable: the name, the email, the role, Sig
 }) => {
   archive.account = { ...owner, firstName: "Robin", lastName: "Example" };
   archive.fail("POST", /^\/api\/auth\/sign-out$/, 500, "internal", "Down.");
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    "**/api/auth/sign-out",
-    async (route) => {
-      await released;
-      await route.fallback();
-    },
-    { times: 1 },
-  );
+  const release = archive.gate("POST", /^\/api\/auth\/sign-out$/);
   await page.goto("/");
-  await page.getByRole("banner").getByRole("button", { name: "Account", exact: true }).click();
-  const panel = page.getByRole("region", { name: "Account" });
+  await accountButton(page).click();
+  const panel = accountPanel(page);
   await panel.getByRole("button", { name: "Sign out" }).click();
   await expect(panel.getByRole("status")).toHaveText("Signing out…");
   expect(await lowContrast(page)).toEqual([]);

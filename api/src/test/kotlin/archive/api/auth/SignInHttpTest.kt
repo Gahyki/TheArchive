@@ -303,9 +303,8 @@ class SignInHttpTest : OidcHttpTest() {
         assertEquals(1, warnings.size, warnings.toString())
         assertTrue(warnings.single().endsWith("Sign-in failed: the session cookie would be too long."), warnings.toString())
 
-        // An email that fits alone, but not with the longest names.
-        val name = "\u540d".repeat(AccountRules.NAME_MAX_LENGTH)
-        val email = "a".repeat(2388) + "@example.com"
+        val name = OidcFixtures.LONGEST_NAME
+        val email = OidcFixtures.EMAIL_WITHOUT_ROOM_FOR_LONGEST_NAMES
         start = output.all.length
         val unnamed = signIn(mapOf("email" to email, "given_name" to name, "family_name" to name))
         assertEquals(listOf(email, null, null), assertNotNull(opened(unnamed)).let { listOf(it.email, it.firstName, it.lastName) })

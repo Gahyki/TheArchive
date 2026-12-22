@@ -1,3 +1,4 @@
+import { accountButton, accountPanel, whoIn } from "../accountPanel.ts";
 import { storeUrl } from "../ports.ts";
 import { checked, expect, test } from "./support.ts";
 
@@ -33,10 +34,9 @@ test("the Account button shows local sign-in's account from the real api: its em
   expect(await me.json()).toEqual({
     account: { sub: "dev:owner@example.com", email: "owner@example.com", role: "owner", firstName: null, lastName: null },
   });
-  await page.getByRole("banner").getByRole("button", { name: "Account", exact: true }).click();
-  const panel = page.getByRole("region", { name: "Account" });
-  const who = panel.getByText("owner@example.com", { exact: true }).locator("..").locator(":scope > *");
-  await expect(who).toHaveText(["owner@example.com", "Owner"]);
+  await accountButton(page).click();
+  const panel = accountPanel(page);
+  await expect(whoIn(panel, "owner@example.com")).toHaveText(["owner@example.com", "Owner"]);
   await expect(panel.getByRole("button", { name: "Sign out" })).toHaveAccessibleDescription("owner@example.com");
 });
 

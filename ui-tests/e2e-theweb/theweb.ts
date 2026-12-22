@@ -9,8 +9,11 @@ export type Account = { email: string; password: string; totpURI: string };
 /** An account's first and last name, which TheWeb's Account tab shows as "First Last". */
 export type Names = { firstName: string; lastName: string };
 
-/** The names the premium accounts register with; neither is an email or a role label, which the specs match as exact text. */
-export const REGISTERED_NAMES: Names = { firstName: "Ada", lastName: "Lovelace" };
+/**
+ * The names the premium accounts register with; neither is an email or a role label, which the specs match as exact
+ * text, and each is long enough for the log scan to look for (16 characters or more, as every name the specs use).
+ */
+export const REGISTERED_NAMES: Names = { firstName: "Adelheid-Quillon", lastName: "Lovelace-Marrowby" };
 
 /** "First Last", as TheWeb's Account tab shows an account's names. */
 export const fullName = ({ firstName, lastName }: Names) => `${firstName} ${lastName}`;
@@ -92,7 +95,7 @@ async function make<Made>(path: string): Promise<Made> {
 export const newMember = () => make<Account>("/test-only/member");
 
 /** A premium account with REGISTERED_NAMES: the fixture's invite, registered here as the fixture registers its members. */
-export async function newPremium(request: APIRequestContext): Promise<Account & Names> {
+export async function newPremium(request: APIRequestContext): Promise<Account> {
   const invite = await make<{ email: string; token: string }>("/test-only/premium-invite");
   const password = randomBytes(18).toString("base64url");
   const headers = { Origin: THEWEB_APP, "X-Forwarded-For": newAddress() };
@@ -113,7 +116,7 @@ export async function newPremium(request: APIRequestContext): Promise<Account & 
   });
   expect(finished.status(), "register/finish").toBe(200);
   lastStep.set(keyOf(totpURI), step);
-  return { email: invite.email, password, totpURI, ...REGISTERED_NAMES };
+  return { email: invite.email, password, totpURI };
 }
 
 /** Password, then a TOTP code, in the Sign in dialog on TheWeb's /sign-in. */

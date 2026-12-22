@@ -1,3 +1,4 @@
+import { accountButton } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
 import { owner } from "./mock/archive.ts";
 
@@ -32,7 +33,7 @@ test("the header's Account button shows the account, and the empty details colum
   const email = page.getByRole("banner").getByText(owner.email);
   const empty = page.getByRole("complementary", { name: "Details" });
   await expect(email).toBeHidden();
-  await page.getByRole("banner").getByRole("button", { name: "Account", exact: true }).click();
+  await accountButton(page).click();
   await expect(email).toBeVisible();
   await page.keyboard.press("Escape");
   if (isMobile) {

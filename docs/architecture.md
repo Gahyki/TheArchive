@@ -720,8 +720,9 @@ The 5-minute window: a role read less than 5 minutes ago is taken as it is,
 with no call. Once older, the next request reads it again before it is
 answered: the refresh grant, then userinfo with the new access token, which
 must name the same `sub`, and whose claims go through `Oidc.accountFrom`;
-its names replace the cookie's, so a name changed or removed at
-app.gahyki.com shows too. A clear no (`invalid_grant`, userinfo refused,
+its names replace the cookie's, so `/api/me` answers a name changed or
+removed at app.gahyki.com from then on (an open page shows it once it loads
+again). A clear no (`invalid_grant`, userinfo refused,
 another `sub`, claims it refuses, a member role) ends the session at once
 (401, and the cookie cleared). No answer, a timeout, a 5xx or a 429 gets
 one more try, one for the whole read (refresh and userinfo together), each
@@ -772,8 +773,9 @@ is a WARN too, but for `access_denied` (the account refused).
 The first and last name come from the `profile` scope's `given_name` and
 `family_name` (TheWeb sends them only when the account has both) and are
 shown, never checked (`AccountRules`): both or neither, each 1 to 100
-characters, not blank and without control characters. One alone, names that
-don't fit and ones of another type are dropped, both, and never refuse a
+characters, not blank, without control characters and without half a
+surrogate pair alone (a 6-byte escape in the cookie's JSON). One alone,
+names that don't fit and ones of another type are dropped, both, and never refuse a
 sign-in or end a session; local sign-in has none. A provider that doesn't
 grant `profile` sends none, and a refresh keeps the scopes first granted, so
 such a session has none until its next sign-in. The names count towards the
@@ -799,8 +801,10 @@ on its heading and its note announced. While the panel's is out, a polite
 status line under it says "Signing out…", as app.gahyki.com's does, until
 the answer comes. A failed one says why in the panel, in that line's place,
 and the panel stays open, or opens again when focus is on the button or
-nowhere; with focus elsewhere only screen readers hear it until the panel
-opens. The panel opens scrolled to show it.
+nowhere. With focus elsewhere, or a phone's details over the page (which
+make the header inert), it stays closed and only screen readers hear it,
+from the page's live region: "Sign out didn't work." and why. The panel
+opens scrolled to show it.
 
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
@@ -997,26 +1001,29 @@ app-host fixture and preview as the provider (its ports moved as its
 `scripts/ui-kotlin.sh` moves them; its app host `http://app.localhost:<portbase+5>`),
 and the Archive's store, api and web as the client, from each committed HEAD,
 with one throwaway Postgres and fresh keys and secrets. Before any browser it
-checks TheWeb's discovery document and that the api can start a sign-in (the
+checks TheWeb's discovery document, its issuer and its `profile` scope, and
+that the api can start a sign-in (the
 api reaches `app.localhost` as a browser does; Java takes its IPv4 address
 first, where the preview listens). `ui-tests/e2e-theweb/` then covers: a
 premium account, registered with a first and last name, through TheWeb's
 form (password and a TOTP code from the fixture's secret, each step used
 once) and back signed in, with just the session cookie and its flags, the
 names from the profile scope in it; its Account panel showing the same lines
-as TheWeb's own Account tab on its landing (the name, the email, Premium);
-an Archive sign-out from the panel, 401 after, and TheWeb refusing the
-session's last refresh token (so the revoke happened); a second sign-in
-straight through; a forged callback state signing nobody in, and the state
+as TheWeb's own Account tab on its landing (the name, the email, Premium),
+and the same line under Sign out while it is out (each sign-out held, then
+dropped, so neither app signs out); an Archive sign-out from the panel, 401
+after, and TheWeb refusing the session's last refresh token (so the revoke
+happened); a second sign-in straight through; a forged callback state signing nobody in, and the state
 cookie gone after one try; the owner, which TheWeb's fixture makes with no
 names, with no name line in the panel, then with the name once saved at
 TheWeb (`account/name`) and signed in again, each as on TheWeb's landing; a
 member's refused page; no page error at either site; and no secret, code,
-state, nonce, verifier, refresh token or cookie in either server's log.
+state, nonce, verifier, refresh token, cookie or name in either server's log.
 `ARCHIVE_E2E_SLOW=1` adds a sign-out at TheWeb and a move to member there
 (the fixture's `/test-only/role`), each ending the Archive session, and a
-name changed there showing in the Archive's panel, once its role is 5
-minutes old; `ARCHIVE_E2E_NATIVE=1` runs the api's native image.
+name changed there in `/api/me`, and in the Archive's panel after a reload,
+once its role is 5 minutes old; `ARCHIVE_E2E_NATIVE=1` runs the api's native
+image.
 
 ## Running and checking
 

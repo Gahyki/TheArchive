@@ -76,7 +76,7 @@ class OidcClientTest {
     @Test
     fun `the longest of everything a session holds, the longest names in three-byte letters too, still seals within a cookie's room`() {
         val client = client(OidcFixtures.REDIRECT_URL)
-        val name = "\u540d".repeat(AccountRules.NAME_MAX_LENGTH)
+        val name = OidcFixtures.LONGEST_NAME
         val email = "a".repeat(64) + "@" + "b".repeat(185) + ".com"
         val account = assertNotNull(AccountRules.account("\u540d".repeat(255), email, Role.PREMIUM, name, name))
         assertEquals(254, account.email.length)

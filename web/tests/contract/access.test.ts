@@ -29,7 +29,7 @@ type AccessCase = {
 };
 
 type AccessCases = {
-  accounts: Record<string, Account>;
+  accounts: Record<string, Pick<Account, "sub" | "email" | "role">>;
   folders: Record<string, FolderRef>;
   assets: Record<string, AssetRef>;
   admits: { account: string; admits: boolean }[];

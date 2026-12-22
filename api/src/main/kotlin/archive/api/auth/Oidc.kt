@@ -20,8 +20,9 @@ import archive.api.contract.Role
  *   Sessions end after 24 hours.
  * - OidcResolver reads the role again once it is 5 minutes old, so an account
  *   that lapses, signs out at app.gahyki.com or is removed loses Archive
- *   within 5 minutes, and a name changed there shows. Members get a session,
- *   then 403 from AccessPolicy.admits, until that read ends it.
+ *   within 5 minutes, and a name changed there is in its answers from then on
+ *   (an open page shows it once it loads again). Members get a session, then
+ *   403 from AccessPolicy.admits, until that read ends it.
  * - access uses only sub and role; email is shown (as the uploader), never
  *   checked, and only a verified one is taken; the names are shown, never
  *   checked, and never refuse anyone.

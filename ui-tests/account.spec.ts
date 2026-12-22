@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Account } from "../web/src/contract/accounts.ts";
+import { accountButton, accountPanel, whoIn } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
 import { type MockArchive, owner, premium } from "./mock/archive.ts";
 
@@ -8,13 +9,13 @@ const FAILED = "Something went wrong. Try again.";
 /** app.gahyki.com's status line while its Sign out is out. */
 const SIGNING_OUT = "Signing out…";
 const SIGNED_OUT_NOTE = "You signed out of Archive. You may still be signed in at app.gahyki.com.";
+/** What the page's live region says when a Sign out the panel doesn't show fails. */
+const UNSEEN_FAILED = `Sign out didn't work. ${FAILED}`;
 const named: Account = { ...premium, firstName: "Robin", lastName: "Example" };
 
-const accountButton = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Account", exact: true });
-const accountPanel = (page: Page) => page.getByRole("region", { name: "Account" });
 const signOutButton = (page: Page) => accountPanel(page).getByRole("button", { name: "Sign out" });
-/** Who the panel says is signed in, line by line, as TheWeb's own app-host specs read its Account tab. */
-const whoIn = (panel: Locator, email: string) => panel.getByText(email, { exact: true }).locator("..").locator(":scope > *");
+/** The page's one polite live region, outside the header. */
+const liveRegion = (page: Page) => page.locator('[aria-live="polite"]');
 
 async function openPanel(page: Page, archive: MockArchive, account: Account = owner): Promise<Locator> {
   archive.account = account;
@@ -23,23 +24,6 @@ async function openPanel(page: Page, archive: MockArchive, account: Account = ow
   await accountButton(page).click();
   await expect(accountPanel(page)).toBeVisible();
   return accountPanel(page);
-}
-
-/** Holds the next sign-out until the returned function is called; then the mock answers it. */
-async function holdSignOut(page: Page): Promise<() => void> {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    "**/api/auth/sign-out",
-    async (route) => {
-      await released;
-      await route.fallback();
-    },
-    { times: 1 },
-  );
-  return release;
 }
 
 test("the Account button opens the account panel on a click and closes it on the next; closed, the panel is out of sight and out of Tab's way", async ({
@@ -99,7 +83,11 @@ test("by keyboard: Skip to files, then the Account button; Enter and Space open 
   await expect(page.getByRole("navigation", { name: "Folders" }).locator(":focus")).toHaveCount(1);
 });
 
-test("Escape closes the panel and puts focus on its button, from the button or from inside the panel", async ({ page, archive }) => {
+test("Escape closes the panel and puts focus on its button, from the button, from inside the panel or after a click on its text; closed, it leaves Escape alone", async ({
+  page,
+  archive,
+}) => {
+  archive.asset("beach.jpg");
   const panel = await openPanel(page, archive);
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
@@ -109,7 +97,19 @@ test("Escape closes the panel and puts focus on its button, from the button or f
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(accountButton(page)).toBeFocused();
+  await accountButton(page).click();
+  await panel.getByText(owner.email, { exact: true }).click();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(accountButton(page)).toBeFocused();
   await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+
+  const row = page.getByRole("button", { name: /beach\.jpg/ });
+  await row.focus();
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await expect(panel).toBeHidden();
 });
 
 test("a click or tap outside the panel closes it and goes on to what it hit; one inside keeps it open", async ({ page, archive }) => {
@@ -155,7 +155,7 @@ test("while Sign out is out, the status line under it says Signing out… to scr
   const panel = await openPanel(page, archive, named);
   const status = panel.getByRole("status");
   await expect(status).toHaveText("");
-  const release = await holdSignOut(page);
+  const release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await expect(status).toHaveText(SIGNING_OUT);
   const [line, button, sheet] = [await boxOf(status), await boxOf(signOutButton(page)), await boxOf(panel)];
@@ -175,7 +175,7 @@ test("a failed Sign out's error takes the Signing out… line's place, and Sign 
   const panel = await openPanel(page, archive, named);
   const status = panel.getByRole("status");
   const alert = panel.getByRole("alert");
-  let release = await holdSignOut(page);
+  let release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await expect(status).toHaveText(SIGNING_OUT);
   const line = await boxOf(status);
@@ -185,7 +185,7 @@ test("a failed Sign out's error takes the Signing out… line's place, and Sign 
   const error = await boxOf(alert);
   expect(error, "where the line was").toEqual(line);
 
-  release = await holdSignOut(page);
+  release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await expect(status).toHaveText(SIGNING_OUT);
   await expect(alert).toHaveCount(0);
@@ -203,7 +203,7 @@ test("a failed Sign out says why in the open panel, which Sign out then reads to
 }) => {
   archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
   const panel = await openPanel(page, archive, named);
-  const release = await holdSignOut(page);
+  const release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await expect(signOutButton(page)).toHaveAttribute("aria-disabled", "true");
   // Past Playwright's wait for an enabled control, as a person's second click is.
@@ -222,41 +222,73 @@ test("a failed Sign out says why in the open panel, which Sign out then reads to
   expect(archive.count("api POST /api/auth/sign-out")).toBe(2);
 });
 
-test("a Sign out that fails after Escape opens the panel again to show it; one that fails with focus elsewhere is only announced, until the panel opens", async ({
+test("a Sign out that fails after Escape opens the panel again to show it; one that fails with focus elsewhere is only announced, saying it was Sign out, until the panel opens", async ({
   page,
   archive,
 }) => {
   archive.asset("beach.jpg");
   archive.fail("POST", SIGN_OUT, 500, "internal", "Down.", 2);
   const panel = await openPanel(page, archive);
-  const banner = page.getByRole("banner");
 
-  let release = await holdSignOut(page);
+  let release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   release();
   await expect(panel.getByRole("alert")).toHaveText(FAILED);
   await expect(accountButton(page)).toBeFocused();
+  await expect(liveRegion(page)).toHaveText("");
 
-  release = await holdSignOut(page);
+  release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await page.getByRole("button", { name: /beach\.jpg/ }).focus();
   await expect(panel).toBeHidden();
   release();
-  await expect(banner.getByRole("alert")).toHaveText(FAILED);
+  await expect(liveRegion(page)).toHaveText(UNSEEN_FAILED);
   await expect(panel).toBeHidden();
   await expect(page.getByRole("button", { name: /beach\.jpg/ })).toBeFocused();
   await accountButton(page).click();
   await expect(panel.getByRole("alert")).toHaveText(FAILED);
-  await expect(banner.getByRole("alert")).toHaveCount(1);
+  await expect(page.getByRole("alert")).toHaveCount(1);
   expect(archive.count("api POST /api/auth/sign-out")).toBe(2);
 });
+
+for (const [focus, where] of [
+  ["in the details", async (_details: Locator) => {}],
+  ["nowhere, after a tap on their text", async (details: Locator) => details.getByText("Type", { exact: true }).click()],
+] as const) {
+  test(`on a phone, a Sign out that fails while a file's details cover the page, with focus ${focus}, is heard from the page's live region, and the panel stays closed behind them`, async ({
+    page,
+    archive,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, "phones: the details cover the page");
+    archive.asset("beach.jpg");
+    archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
+    await openPanel(page, archive);
+    const release = archive.gate("POST", SIGN_OUT);
+    await signOutButton(page).click();
+    await page.getByRole("button", { name: /beach\.jpg/ }).click();
+    const details = page.getByRole("complementary", { name: "beach.jpg" });
+    await expect(details).toBeVisible();
+    await where(details);
+    // By CSS, which finds what an inert header hides from the page's roles too.
+    const header = page.locator("header");
+    await expect(header).toHaveAttribute("inert", "");
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(focus !== "in the details");
+    release();
+    await expect(liveRegion(page)).toHaveText(UNSEEN_FAILED);
+    expect(await liveRegion(page).evaluate((node) => node.closest("[inert]"))).toBeNull();
+    await expect(header.locator('section[aria-label="Account"]')).toBeHidden();
+    await expect(header.locator('button[aria-label="Account"]')).toHaveAttribute("aria-expanded", "false");
+    await expect(details).toBeVisible();
+  });
+}
 
 test("a Sign out that fails after a click on the page, with focus nowhere, opens the panel again to show it", async ({ page, archive }) => {
   archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
   const panel = await openPanel(page, archive);
-  const release = await holdSignOut(page);
+  const release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await page.getByRole("heading", { level: 1, name: "Archive" }).click();
   await expect(panel).toBeHidden();
@@ -290,7 +322,7 @@ for (const width of [280, 320, 412]) {
     await page.setViewportSize({ width, height: 640 });
     archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
     const panel = await openPanel(page, archive, LONGEST);
-    const release = await holdSignOut(page);
+    const release = archive.gate("POST", SIGN_OUT);
     await signOutButton(page).click();
     await expect(panel.getByRole("status")).toHaveText(SIGNING_OUT);
     const pending = await textSpanOf(panel.getByRole("status"));
@@ -305,7 +337,7 @@ for (const width of [280, 320, 412]) {
     }
     expect(Math.abs(title.y + title.height / 2 - (button.y + button.height / 2))).toBeLessThan(4);
     expect(button.width).toBe(44);
-    await expect(accountButton(page).locator("svg")).toHaveAttribute("width", "22");
+    expect((await boxOf(accountButton(page).locator("svg"))).width).toBe(22);
     expect(button.x + button.width).toBeLessThanOrEqual(width - 16);
     expect(chip.y).toBeGreaterThanOrEqual(button.y + button.height);
 
@@ -334,7 +366,7 @@ test("in a window 256 px tall, as a desktop zoomed to 400%, a failed Sign out th
   await page.setViewportSize({ width: 320, height: 256 });
   archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
   const panel = await openPanel(page, archive, LONGEST);
-  const release = await holdSignOut(page);
+  const release = archive.gate("POST", SIGN_OUT);
   await signOutButton(page).click();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
@@ -369,7 +401,7 @@ test("under forced colors the Account button and its panel are on Canvas, the pe
   const panel = await openPanel(page, archive, named);
   const button = accountButton(page);
   const signOut = signOutButton(page);
-  const release = await holdSignOut(page);
+  const release = archive.gate("POST", SIGN_OUT);
   await signOut.click();
   await expect(signOut).toHaveAttribute("aria-disabled", "true");
   await expect(signOut).toHaveCSS("opacity", "0.4");
@@ -402,10 +434,19 @@ test("on a desktop the panel opens under the button, at its right edge", async (
     throw new Error("not drawn");
   }
   expect(button.width).toBe(36);
-  await expect(accountButton(page).locator("svg")).toHaveAttribute("width", "18");
+  expect((await boxOf(accountButton(page).locator("svg"))).width).toBe(18);
   expect(box.width).toBe(256);
   expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
   expect(box.x + box.width).toBe(button.x + button.width);
+  // The button and its person change size at the same width: Tailwind's sm, 640 px.
+  for (const [width, size, glyph] of [
+    [640, 36, 18],
+    [639, 44, 22],
+  ] as const) {
+    await page.setViewportSize({ width, height: 720 });
+    expect((await boxOf(accountButton(page))).width, `the button at ${width} px`).toBe(size);
+    expect((await boxOf(accountButton(page).locator("svg"))).width, `the person at ${width} px`).toBe(glyph);
+  }
 });
 
 test("the panel stays above the page's own layers: where the Uploads panel lies under it, Sign out still takes the click", async ({

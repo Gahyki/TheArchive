@@ -1,10 +1,14 @@
 package archive.api.auth
 
 import archive.api.contract.Role
+import archive.api.http.AccountAuthentication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Both sign-ins take the same accounts: the contract's Account, whose email the web checks with zod's z.email(). */
 class AccountRulesTest {
@@ -35,11 +39,12 @@ class AccountRulesTest {
     }
 
     @Test
-    fun `names are kept only as a pair, each 1 to 100 characters, not blank and without control characters, and never refuse the account`() {
+    fun `names are kept only as a pair, each 1 to 100 characters, not blank, without control characters or half a surrogate pair alone, and never refuse the account`() {
         fun names(first: String?, last: String?) =
             AccountRules.account("user_1", "owner@example.com", Role.OWNER, first, last)?.let { it.firstName to it.lastName }
         assertEquals("Robin" to "Example", names("Robin", "Example"))
         assertEquals("W".repeat(100) to "Zo\u00eb O'Brien-Smith", names("W".repeat(100), "Zo\u00eb O'Brien-Smith"))
+        assertEquals("Robin \ud83d\ude00" to "Example", names("Robin \ud83d\ude00", "Example"))
         for ((first, last) in listOf(
             "Robin" to null,
             null to "Example",
@@ -52,10 +57,22 @@ class AccountRulesTest {
             "Ro\u0000bin" to "Example",
             "Robin" to "Ex\u0085ample",
             "Robin" to "Ex\tample",
+            "Ro\ud800bin" to "Example",
+            "Robin" to "Ex\udc00ample",
+            "Robin" to "\ude00\ud83d",
         )) {
             assertEquals(null to null, names(first, last), "$first $last")
         }
         assertEquals(null to null, DevAccounts.parse("owner@example.com:owner").let { it.firstName to it.lastName })
+    }
+
+    @Test
+    fun `an account's toString, and so a signed-in resolution's and Spring's token's, holds no email or name`() {
+        val account = assertNotNull(AccountRules.account("user_1", "owner@example.com", Role.OWNER, "Quillon", "Marrowby"))
+        for (text in listOf(account.toString(), Resolution.SignedIn(account).toString(), AccountAuthentication(account).toString())) {
+            assertTrue("user_1" in text, text)
+            assertFalse(listOf("owner@example.com", "Quillon", "Marrowby").any { it in text }, text)
+        }
     }
 
     @Test

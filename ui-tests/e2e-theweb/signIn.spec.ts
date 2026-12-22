@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { type APIResponse, type Browser, type BrowserContext, expect, type Locator, type Page, type Response, test } from "@playwright/test";
+import { type APIResponse, type Browser, type BrowserContext, expect, type Locator, type Page, type Response, type Route, test } from "@playwright/test";
+import { accountButton, accountPanel, whoIn } from "../accountPanel.ts";
 import { clientSecret, NeverLogged, openCookie, SESSION_COOKIE, STATE_COOKIE } from "./archive.ts";
 import { ARCHIVE_WEB, CALLBACK, ISSUER, SERVER_LOGS, SLOW, THEWEB_APP } from "./sites.ts";
 import {
@@ -25,11 +26,16 @@ const SIGNED_OUT_NOTE = "You signed out of Archive. You may still be signed in a
 const FAILED = "Sign-in didn't work. Try again.";
 const ME = `${ARCHIVE_WEB}/api/me`;
 /** The owner's names, saved at TheWeb, which made the owner with none. */
-const OWNER_NAMES: Names = { firstName: "Grace", lastName: "Hopper" };
+const OWNER_NAMES: Names = { firstName: "Grace-Wynnefield", lastName: "Hopper-Thornbury" };
 /** A premium account's names after a change at TheWeb. */
-const RENAMED: Names = { firstName: "Augusta", lastName: "King" };
+const RENAMED: Names = { firstName: "Augusta-Ravenhill", lastName: "King-Ashcombefield" };
+/** Every name the run gives TheWeb; display-only, so no log may hold them either. */
+const NAMES = [REGISTERED_NAMES, OWNER_NAMES, RENAMED].flatMap(({ firstName, lastName }) => [firstName, lastName]);
 
 const never = new NeverLogged();
+for (const name of NAMES) {
+  never.add("a name", name);
+}
 /** Set-Cookie values still being read from answers; the log check waits for them. */
 const reading: Promise<void>[] = [];
 /** Uncaught errors in any page at either site: each test fails on them, as the Archive's other specs do. */
@@ -122,12 +128,6 @@ async function signIn(page: Page, account: Account): Promise<Response> {
   return callback;
 }
 
-const accountButton = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Account", exact: true });
-const accountPanel = (page: Page) => page.getByRole("region", { name: "Account" });
-
-/** Who a panel says is signed in, line by line, as TheWeb's own app-host specs read its Account tab. */
-const whoIn = (panel: Locator, email: string) => panel.getByText(email, { exact: true }).locator("..").locator(":scope > *");
-
 /**
  * The Archive's Account panel says who is signed in as app.gahyki.com's Account tab does: `lines` in both, read from
  * TheWeb's landing in another page of the same browser, and the Archive's Sign out reads the email.
@@ -145,6 +145,40 @@ async function expectSameAccount(context: BrowserContext, page: Page, email: str
   } finally {
     await theWeb.close();
   }
+}
+
+/**
+ * The status line under `panel`'s Sign out while it is out, read with the page's sign-out held, which is then dropped
+ * unsent, so nobody signs out.
+ */
+async function signingOutLine(page: Page, panel: Locator): Promise<string> {
+  let hold: (route: Route) => void = () => {};
+  const held = new Promise<Route>((resolve) => {
+    hold = resolve;
+  });
+  await page.route("**/api/auth/sign-out", (route) => hold(route), { times: 1 });
+  await panel.getByRole("button", { name: "Sign out" }).click();
+  const route = await held;
+  const status = panel.getByRole("status");
+  await expect(status).not.toHaveText("");
+  const line = (await status.textContent()) ?? "";
+  await route.abort();
+  return line;
+}
+
+/** The Archive's panel says what app.gahyki.com's says under Sign out while it is out. */
+async function expectSameSigningOut(context: BrowserContext, page: Page): Promise<void> {
+  const theWeb = await context.newPage();
+  let line: string;
+  try {
+    line = await signingOutLine(theWeb, await openAccountAtTheWeb(theWeb));
+  } finally {
+    await theWeb.close();
+  }
+  await accountButton(page).click();
+  expect(await signingOutLine(page, accountPanel(page))).toBe(line);
+  await page.keyboard.press("Escape");
+  await expect(accountPanel(page)).toBeHidden();
 }
 
 /** The header's Account button opens the panel with Sign out; the refused screen has its own. */
@@ -176,7 +210,7 @@ test.describe("a premium account", () => {
     await context.close();
   });
 
-  test("signs in through TheWeb's sign-in and comes back signed in, its Account panel showing what app.gahyki.com's Account tab shows (the first and last name, the email and Premium), with one session cookie and none of TheWeb's", async ({
+  test("signs in through TheWeb's sign-in and comes back signed in, its Account panel showing what app.gahyki.com's Account tab shows (the first and last name, the email and Premium, and the line under Sign out while it is out), with one session cookie and none of TheWeb's", async ({
     request,
   }) => {
     const account = await newPremium(request);
@@ -186,6 +220,7 @@ test.describe("a premium account", () => {
     await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
     // The names from TheWeb's profile scope.
     await expectSameAccount(context, page, account.email, [fullName(REGISTERED_NAMES), account.email, "Premium"]);
+    await expectSameSigningOut(context, page);
     const answer = await me(page);
     expect(answer.status()).toBe(200);
     expect((await answer.json()).account).toMatchObject({ email: account.email, role: "premium", ...REGISTERED_NAMES });
@@ -379,11 +414,13 @@ test("once a role is 5 minutes old it is read again: a live sign-in goes on with
   }
 });
 
-test("neither server's log holds a secret, a code, a state, a nonce, a verifier, a token or a cookie", async () => {
+test("neither server's log holds a secret, a code, a state, a nonce, a verifier, a token, a cookie or a name", async () => {
   await Promise.all(reading);
   const kinds = new Set(never.values.map((entry) => entry.kind));
   for (const kind of ["a code", "a state", "a nonce", "a PKCE verifier", "a refresh token", "a cookie", "client-secret", "session-secret"]) {
     expect(kinds.has(kind), kind).toBe(true);
   }
+  // NeverLogged drops values too short to look for; every name is long enough.
+  expect(never.values.filter((entry) => entry.kind === "a name").map((entry) => entry.value)).toEqual(NAMES);
   expect(never.foundIn(SERVER_LOGS)).toEqual([]);
 });

@@ -626,7 +626,7 @@ components:
       minLength: 1
       maxLength: 100
     Account:
-      description: firstName and lastName are both null unless the provider sent both (given_name and family_name).
+      description: firstName and lastName are both null unless the provider sent both (given_name and family_name) and the api kept them. It drops both when either is blank, over 100 characters or holds a control character or a lone surrogate, or when the two would make the session cookie too long.
       type: object
       additionalProperties: false
       required: [sub, email, role, firstName, lastName]

@@ -211,9 +211,8 @@ class OidcResolverTest {
             assertEquals(listOf("A session ended because its cookie would be too long."), logs.toList())
         }
         logs.clear()
-        // An email that fits alone, but not with the longest names.
-        val name = "\u540d".repeat(AccountRules.NAME_MAX_LENGTH)
-        val email = "a".repeat(2388) + "@example.com"
+        val name = OidcFixtures.LONGEST_NAME
+        val email = OidcFixtures.EMAIL_WITHOUT_ROOM_FOR_LONGEST_NAMES
         withResolver { setup ->
             setup.provider.userinfo += mapOf("email" to email, "given_name" to name, "family_name" to name)
             clock.now = NOW.plus(Duration.ofMinutes(5))
