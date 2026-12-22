@@ -177,6 +177,8 @@ async function expectSameSigningOut(context: BrowserContext, page: Page): Promis
   }
   await accountButton(page).click();
   expect(await signingOutLine(page, accountPanel(page))).toBe(line);
+  // The dropped sign-out's error first: after Escape it would open the panel again.
+  await expect(accountPanel(page).getByRole("alert")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(accountPanel(page)).toBeHidden();
 }
