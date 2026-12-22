@@ -6,7 +6,8 @@
 # Only the api's port is published, on 127.0.0.1:<port>. /api/health must answer
 # {"status":"ok"}, and /api/me must refuse (local sign-in never works off loopback). The containers
 # and the network are removed at the end, and the image archive-api-<name> is kept for the next
-# run; the password is random and never printed. Prints image=rc.
+# run; the password is random and never printed. A failed build prints the end of docker's output.
+# Prints image=rc.
 set -u
 
 if [ $# -ne 2 ]; then
@@ -24,16 +25,24 @@ NETWORK="archive-api-$NAME-$$"
 DB="archive-api-$NAME-db-$$"
 API="archive-api-$NAME-api-$$"
 cd "$(dirname "$0")/.." || exit 2
+BUILD_LOG=$(mktemp -t "archive-api-$NAME-build.XXXXXX") || exit 2
 cleanup() {
   docker rm -f "$API" "$DB" > /dev/null 2>&1
   docker network rm "$NETWORK" > /dev/null 2>&1
+  rm -f "$BUILD_LOG"
 }
 trap cleanup EXIT
+
+built() {
+  docker build -f api/Dockerfile -t "$IMAGE" . > "$BUILD_LOG" 2>&1 && return 0
+  tail -n 80 "$BUILD_LOG"
+  return 1
+}
 
 rc=1
 POSTGRES_PASSWORD=$(openssl rand -hex 16)
 export POSTGRES_PASSWORD
-if docker build -q -f api/Dockerfile -t "$IMAGE" . > /dev/null &&
+if built &&
   docker network create "$NETWORK" > /dev/null &&
   docker run --rm -d --name "$DB" --network "$NETWORK" -p "127.0.0.1:$PORT:8080" -e POSTGRES_PASSWORD "$POSTGRES_IMAGE" > /dev/null; then
   for _ in $(seq 1 60); do

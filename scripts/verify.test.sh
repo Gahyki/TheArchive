@@ -115,8 +115,8 @@ expect "Postgres is the pinned image, given its password by name and published o
   "$(grep -c -E '^run --rm -d --name archive-verify-tgreen-[0-9]+ -e POSTGRES_PASSWORD -p 127\.0\.0\.1::5432 postgres:17-alpine@sha256:[0-9a-f]{64}$' "$out/docker.calls")" "1"
 expect "and its container is stopped once" "$(grep -c '^stop archive-verify-tgreen-' "$out/docker.calls")" "1"
 expect "the Gradle build runs every test" "$(cat "$out/gradle.args")" "--no-daemon build"
-expect "the pins are checked with the native image's artifacts, on GraalVM" "$(cat "$out/mise.calls")" \
-  "exec java@graalvm-community-25.0.2 -- ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help"
+expect "the pins are checked with the native image's artifacts, on GraalVM, with --info" "$(cat "$out/mise.calls")" \
+  "exec java@graalvm-community-25.0.2 -- ./gradlew --no-daemon --info -Pnative --write-verification-metadata sha256 --dry-run help"
 expect "the dry run's file is removed" "$([ -e "$tree/gradle/verification-metadata.dryrun.xml" ] && echo left || echo gone)" "gone"
 
 run mise ARCHIVE_UNDER_MISE=

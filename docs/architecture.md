@@ -950,11 +950,13 @@ private and shared folders refused, and someone else's of each hidden (its
 link says the folder isn't here);
 members and signed-out callers refused; the Origin check; a quota refusal
 before a byte is stored; grants signed with another key, changed, or past
-their time; HTML and SVG refused from their bytes. Each e2e test checks every
-answer its pages got, and its page, for the data dir or its name (`watched`
-in `support.ts`; the status spec does the same for its six tabs), and checks
-the answers it asks for itself (`checked`); a store spec checks the error
-answers too. No e2e spec or helper, nor any `ui-tests` file they import,
+their time; HTML and SVG refused from their bytes. Each e2e test checks its
+page, and every http(s) answer its pages got up to its end (every answer from
+the api, the store and the web), for the data dir or its name (`watched` in
+`support.ts`, its rules tested in `web/tests/leakWatch.test.ts`; the
+status spec does the same for its six tabs), and checks the answers it asks
+for itself (`checked`); a store spec checks the error answers too. No e2e
+spec or helper, nor any `ui-tests` file they import,
 routes a request (`web/tests/e2eSpecs.test.ts`): with any route set,
 Playwright answers every CORS preflight itself and hides the store's own. A
 spec that would skip or fall back without something the run lacks (the
@@ -1152,7 +1154,8 @@ ending the Archive session once its role is 5 minutes old;
   their traces. Anyone signed in to GitHub can download them, so they hold
   only a run's throwaway values (`ui.sh` keeps the grant key out of its logs).
   `web/tests/ciWorkflow.test.ts` pins all of it, runs the e2e jobs' Logs step
-  on a stand-in logs dir, and checks each job's checks in order.
+  on a stand-in logs dir and the native job's pins step with a stand-in
+  Gradle, and checks each job's checks in order.
 
 ## Dependencies
 

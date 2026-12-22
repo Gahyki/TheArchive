@@ -5,9 +5,6 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-# The shell's own values win over .env's, so none of the test's may come from this shell.
-unset HOST ARCHIVE_WEB_PORT ARCHIVE_API_PORT ARCHIVE_STORE_PORT ARCHIVE_STORE_URL ARCHIVE_STORE_QUOTA_BYTES \
-  ARCHIVE_GRANT_PRIVATE_KEY DATABASE_URL ARCHIVE_DEV_ACCOUNT ARCHIVE_OIDC_CLIENT_SECRET ARCHIVE_SESSION_SECRET
 # Already under mise, so dev.sh never runs itself again, but where a case empties this.
 export ARCHIVE_UNDER_MISE=1
 # shellcheck source=scripts/test-lib.sh
@@ -88,6 +85,10 @@ DATABASE_URL=postgres://u:fake-env-password@127.0.0.1:5432/envdb
 ARCHIVE_DEV_ACCOUNT=owner@example.com:owner
 ARCHIVE_SESSION_SECRET=fake-session-secret
 EOF
+# The shell's own values win over .env's, so none of the test's may come from this shell. One is
+# set here, as a developer's shell might, so the clearing is tested in every shell.
+export ARCHIVE_STORE_URL=http://127.0.0.1:4399
+while IFS='=' read -r name _; do [ -n "$name" ] && unset "$name"; done < "$repo/.env"
 
 # run <case> <args...>: dev.sh with the stubs, from another dir; the shell exports DATABASE_URL
 # (.env has another) and the OIDC client secret (.env has none), as a developer's might. A bound

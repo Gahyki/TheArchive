@@ -80,15 +80,29 @@ async function responseText(response: Response): Promise<string> {
   return `${response.url()}\n${headers}\n${body.toString("latin1")}`;
 }
 
-/** Checks every answer any page of the context gets (api, store or web) for the store's data dir; await what it returns. */
+/** Checks every http(s) answer any page of the context gets (api, store or web) for the store's data dir, until the wait it returns ends; await it. */
 export function watchAnswers(context: BrowserContext): () => Promise<void> {
   expect(leakNeedles().length, "ARCHIVE_STORE_DATA_DIR must name the e2e store's data dir").toBeGreaterThan(0);
   const answers: Promise<void>[] = [];
-  context.on("response", (response) => {
+  const onResponse = (response: Response) => {
+    // Only http and https: Chromium's own pages (its PDF viewer's) can still be loading when a spec closes the page.
+    if (!/^https?:/.test(response.url())) {
+      return;
+    }
     answers.push(responseText(response).then((text) => expectNoLeak(text, `${response.request().method()} ${response.url()}`)));
-  });
+  };
+  context.on("response", onResponse);
+  // Answers that come while these are read are read too; then it stops, so once the wait passes none is still being read when the context closes.
   return async () => {
-    await Promise.all(answers);
+    try {
+      for (let read = 0; read < answers.length; ) {
+        const upTo = answers.length;
+        await Promise.all(answers.slice(read, upTo));
+        read = upTo;
+      }
+    } finally {
+      context.off("response", onResponse);
+    }
   };
 }
 

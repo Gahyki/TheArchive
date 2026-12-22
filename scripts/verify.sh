@@ -84,10 +84,11 @@ trap - EXIT
 # out some BOMs and parent poms; CI's native job runs it from an empty one whenever the metadata
 # or a build file changes (docs/architecture.md, Changing dependencies).
 # -Pnative takes in the native image's artifacts too, and needs GraalVM (mise's, or the java
-# on PATH where there is no mise).
+# on PATH where there is no mise). Its log is --info's, as in CI: the quieter levels leave out a
+# failed download's HTTP status.
 graalvm() { if command -v mise > /dev/null; then mise exec "$GRAALVM" -- "$@"; else "$@"; fi; }
 rm -f gradle/verification-metadata.dryrun.xml
-graalvm ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help > "$LOGS/pins.log" 2>&1 &&
+graalvm ./gradlew --no-daemon --info -Pnative --write-verification-metadata sha256 --dry-run help > "$LOGS/pins.log" 2>&1 &&
   cmp -s gradle/verification-metadata.dryrun.xml gradle/verification-metadata.xml
 step pins $?
 rm -f gradle/verification-metadata.dryrun.xml

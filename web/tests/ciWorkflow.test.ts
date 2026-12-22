@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -154,18 +154,10 @@ test("the web job checks the contract, types, lint and the built app, then runs 
   assert.equal(scripts["test:ui"], "playwright test --project=desktop --project=phone");
 });
 
-test("the e2e job runs the end-to-end tests, and the native job checks every pin, runs them on the native api and starts the image", () => {
+test("the e2e job runs the end-to-end tests, and the native job runs them on the native api, then starts the image", () => {
   assertInOrder("e2e", ["npm ci --no-audit", E2E_RUN]);
   assert.ok(!doings("e2e").some((doing) => doing.includes("ARCHIVE_E2E_NATIVE")));
-  assertInOrder("native", [
-    [
-      "./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help",
-      "cmp gradle/verification-metadata.dryrun.xml gradle/verification-metadata.xml",
-    ].join("\n"),
-    "npm ci --no-audit",
-    NATIVE_RUN,
-    "bash scripts/api-image.sh ci 8630",
-  ]);
+  assertInOrder("native", ["npm ci --no-audit", NATIVE_RUN, "bash scripts/api-image.sh ci 8630"]);
 });
 
 test("no step may fail without failing its job, and only the failure steps have a condition", () => {
@@ -243,6 +235,117 @@ test("the e2e jobs' Logs step keeps the logs and the JUnit report, not the trace
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test("when a step before the e2e tests failed, the Logs step says so and adds no failure of its own", () => {
+  const logsStep = field(steps("e2e").find((step) => field(step, "name") === "Logs") ?? "", "run") ?? "";
+  const temp = mkdtempSync(path.join(tmpdir(), "ci-logs-"));
+  try {
+    const printed = execFileSync("bash", ["-e", "-c", logsStep], { env: { PATH: process.env.PATH, RUNNER_TEMP: temp }, encoding: "utf8" });
+    assert.equal(printed, "A step before the end-to-end tests failed, so there are no logs.\n");
+    assert.deepEqual(readdirSync(temp), []);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+const PINNED = "<the committed listing/>\n";
+const DRY_RUN = "--no-daemon --info -Pnative --write-verification-metadata sha256 --dry-run help";
+
+// The native job's pins step as GitHub runs it (bash -e), with stand-ins for gradlew (its first `fails` tries
+// fail; a try that passes writes `listing`), sleep and cmp, which record each call.
+function runPins(fails: number, listing = PINNED) {
+  const temp = mkdtempSync(path.join(tmpdir(), "ci-pins-"));
+  try {
+    const repo = path.join(temp, "repo");
+    const bin = path.join(temp, "bin");
+    const home = path.join(temp, "home");
+    const runner = path.join(temp, "runner");
+    for (const dir of [path.join(repo, "gradle"), bin, path.join(home, "caches"), path.join(home, "wrapper"), runner]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    writeFileSync(path.join(repo, "gradle", "verification-metadata.xml"), PINNED);
+    writeFileSync(path.join(home, "caches", "a-download"), "");
+    writeFileSync(path.join(home, "wrapper", "gradle.zip"), "");
+    const stub = (file: string, lines: string[]) => writeFileSync(file, ["#!/usr/bin/env bash", ...lines, ""].join("\n"), { mode: 0o755 });
+    // Each try notes whether it found the caches, then fills them again as a real try does.
+    stub(path.join(repo, "gradlew"), [
+      `try=$(( $(cat "$PINS_TEST/tries" 2> /dev/null || echo 0) + 1 )); echo "$try" > "$PINS_TEST/tries"`,
+      `echo "$*" >> "$PINS_TEST/args"`,
+      `if [ -e "$GRADLE_USER_HOME/caches/a-download" ]; then echo "$try: caches" >> "$PINS_TEST/homes"; else echo "$try: empty" >> "$PINS_TEST/homes"; fi`,
+      `mkdir -p "$GRADLE_USER_HOME/caches" && touch "$GRADLE_USER_HOME/caches/a-download"`,
+      `echo "try $try's log"`,
+      `if [ "$try" -le "$PINS_TEST_FAILS" ]; then echo "try $try failed" >&2; exit 1; fi`,
+      `printf '%s' "$PINS_TEST_LISTING" > gradle/verification-metadata.dryrun.xml`,
+    ]);
+    stub(path.join(bin, "sleep"), [`echo "$1" >> "$PINS_TEST/sleeps"`]);
+    // By full path: on some machines bash puts other folders ahead of bin in PATH.
+    const cmp = (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, "cmp")).find((file) => existsSync(file));
+    assert.ok(cmp, "cmp is on PATH");
+    stub(path.join(bin, "cmp"), [`echo cmp >> "$PINS_TEST/cmps"`, `exec '${cmp}' "$@"`]);
+    const pinsStep = field(steps("native").find((step) => field(step, "name") === "Every dependency is pinned by sha256") ?? "", "run") ?? "";
+    const ran = spawnSync("bash", ["-e", "-c", pinsStep], {
+      cwd: repo,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        RUNNER_TEMP: runner,
+        GRADLE_USER_HOME: home,
+        PINS_TEST: temp,
+        PINS_TEST_FAILS: String(fails),
+        PINS_TEST_LISTING: listing,
+      },
+      encoding: "utf8",
+    });
+    const lines = (file: string) => (existsSync(path.join(temp, file)) ? readFileSync(path.join(temp, file), "utf8").trimEnd().split("\n") : []);
+    assert.deepEqual(new Set(lines("args")), new Set([DRY_RUN]), "every try is the dry run, with --info");
+    return {
+      status: ran.status,
+      printed: ran.stdout,
+      homes: lines("homes"),
+      sleeps: lines("sleeps"),
+      cmps: lines("cmps").length,
+      wrapperKept: existsSync(path.join(home, "wrapper", "gradle.zip")),
+    };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+test("the pins step's dry run passes on its first try: nothing printed, no wait, the caches kept", () => {
+  assert.deepEqual(runPins(0), { status: 0, printed: "", homes: ["1: caches"], sleeps: [], cmps: 1, wrapperKept: true });
+});
+
+test("a failed pins try prints its log, waits, and starts again from emptied caches with the wrapper kept", () => {
+  assert.deepEqual(runPins(1), {
+    status: 0,
+    printed: "try 1's log\ntry 1 failed\n",
+    homes: ["1: caches", "2: empty"],
+    sleeps: ["30"],
+    cmps: 1,
+    wrapperKept: true,
+  });
+  assert.deepEqual(runPins(2), {
+    status: 0,
+    printed: "try 1's log\ntry 1 failed\ntry 2's log\ntry 2 failed\n",
+    homes: ["1: caches", "2: empty", "3: empty"],
+    sleeps: ["30", "60"],
+    cmps: 1,
+    wrapperKept: true,
+  });
+});
+
+test("the pins step fails after three failed tries, before cmp, and a listing that isn't the committed one fails cmp", () => {
+  assert.deepEqual(runPins(3), {
+    status: 1,
+    printed: "try 1's log\ntry 1 failed\ntry 2's log\ntry 2 failed\ntry 3's log\ntry 3 failed\n",
+    homes: ["1: caches", "2: empty", "3: empty"],
+    sleeps: ["30", "60"],
+    cmps: 0,
+    wrapperKept: true,
+  });
+  const unpinned = runPins(1, "<a listing with one more artifact/>\n");
+  assert.equal(unpinned.status, 1);
+  assert.equal(unpinned.cmps, 1);
 });
 
 test("a newer push to a pull request cancels its older run, and main's runs each finish", () => {

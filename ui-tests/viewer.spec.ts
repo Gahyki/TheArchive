@@ -323,6 +323,16 @@ async function seekAndPlay(page: Page, seconds: number) {
   }, seconds);
 }
 
+/** Once preload stops short of 15 s, the next range is the seek's, not a read-ahead the seek can drop. */
+async function untilPreloadStops(page: Page) {
+  const stopped = () =>
+    page.locator("audio").evaluate((element: HTMLAudioElement) => {
+      const { buffered, networkState } = element;
+      return networkState === HTMLMediaElement.NETWORK_IDLE && buffered.length > 0 && buffered.end(buffered.length - 1) < 15;
+    });
+  await expect.poll(stopped).toBe(true);
+}
+
 test("a store that fails later ranges after a good start shows the failure once, with no new grants", async ({ page, archive }) => {
   longSong(archive, 32 * 1024);
   const { dialog } = await openViewer(page, "long.mp3");
@@ -337,10 +347,12 @@ test("a store that fails later ranges after a good start shows the failure once,
 
 test("a hiccup that is over when the PC is asked: the player loads again quietly and carries on", async ({ page, archive }) => {
   const song = longSong(archive, 32 * 1024);
-  archive.blobOf(song.id).serving.failTimes = 1;
+  const serving = archive.blobOf(song.id).serving;
+  serving.failTimes = 0;
   const { dialog } = await openViewer(page, "long.mp3");
   const audio = dialog.locator("audio");
-  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.readyState)).toBeGreaterThanOrEqual(1);
+  await untilPreloadStops(page);
+  serving.failTimes = 1;
   await seekAndPlay(page, 15);
   await expect.poll(() => archive.count(/^store GET \/blobs\/[0-9a-f]{32}$/)).toBe(2);
   await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.currentTime)).toBeGreaterThanOrEqual(15);
@@ -352,11 +364,12 @@ test("a hiccup that is over when the PC is asked: the player loads again quietly
 test("a second hiccup after the player played on gets its own quiet reload, not a can't-play message", async ({ page, archive }) => {
   const song = longSong(archive, 32 * 1024);
   const serving = archive.blobOf(song.id).serving;
-  serving.failTimes = 1;
+  serving.failTimes = 0;
   const { dialog } = await openViewer(page, "long.mp3");
   const audio = dialog.locator("audio");
   const time = () => audio.evaluate((element: HTMLAudioElement) => element.currentTime);
-  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.readyState)).toBeGreaterThanOrEqual(1);
+  await untilPreloadStops(page);
+  serving.failTimes = 1;
   await seekAndPlay(page, 15);
   await expect.poll(() => archive.count(/^store GET \/blobs\/[0-9a-f]{32}$/)).toBe(2);
   await expect.poll(time, { timeout: 15_000 }).toBeGreaterThanOrEqual(17);

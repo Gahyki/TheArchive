@@ -41,7 +41,10 @@ expect "every pair is read, quotes dropped, nothing expanded" "$(joined "${ENV_F
 expect "nothing in the file runs" "$([ -e "$marker" ] && echo ran || echo none)" "none"
 expect "a line that isn't a pair is named by number, never by its text" "$warnings" "$work/env: line 11 is not KEY=VALUE; skipped"
 
-unset HOST ARCHIVE_WEB_PORT
+# The shell's own values win over .env's, so none of the test's may come from this shell. One is
+# set here, as a developer's shell might, so the clearing is tested in every shell.
+export ARCHIVE_STORE_URL=http://127.0.0.1:4399
+for pair in "${ENV_FILE[@]}"; do unset "${pair%%=*}"; done
 split_env
 expect "the api gets everything" "${#API_ENV[@]}" "9"
 expect "the store never gets the api's secrets" "$(joined "${STORE_ENV[@]}")" \
