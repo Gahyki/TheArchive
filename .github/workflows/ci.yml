@@ -173,6 +173,7 @@ jobs:
       - name: Logs
         if: failure()
         run: |
+          [ -f "$RUNNER_TEMP/ui.out" ] || { echo "A step before the end-to-end tests failed, so there are no logs."; exit 0; }
           logs=$(sed -n 's/^logs=//p' "$RUNNER_TEMP/ui.out")
           [ -n "$logs" ] || exit 1
           mkdir -p "$RUNNER_TEMP/e2e-artifacts"
@@ -234,6 +235,7 @@ jobs:
       - name: Logs
         if: failure()
         run: |
+          [ -f "$RUNNER_TEMP/ui.out" ] || { echo "A step before the end-to-end tests failed, so there are no logs."; exit 0; }
           logs=$(sed -n 's/^logs=//p' "$RUNNER_TEMP/ui.out")
           [ -n "$logs" ] || exit 1
           mkdir -p "$RUNNER_TEMP/e2e-artifacts"

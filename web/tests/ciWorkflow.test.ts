@@ -245,6 +245,18 @@ test("the e2e jobs' Logs step keeps the logs and the JUnit report, not the trace
   }
 });
 
+test("when a step before the e2e tests failed, the Logs step says so and adds no failure of its own", () => {
+  const logsStep = field(steps("e2e").find((step) => field(step, "name") === "Logs") ?? "", "run") ?? "";
+  const temp = mkdtempSync(path.join(tmpdir(), "ci-logs-"));
+  try {
+    const printed = execFileSync("bash", ["-e", "-c", logsStep], { env: { PATH: process.env.PATH, RUNNER_TEMP: temp }, encoding: "utf8" });
+    assert.equal(printed, "A step before the end-to-end tests failed, so there are no logs.\n");
+    assert.deepEqual(readdirSync(temp), []);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("a newer push to a pull request cancels its older run, and main's runs each finish", () => {
   assert.ok(
     ci.includes(
