@@ -111,7 +111,7 @@ test("the signed-out, refused and didn't-load screens are readable", async ({ pa
   expect(await lowContrast(page)).toEqual([]);
 });
 
-test("the header's account panel is readable: the name, the email, the role, Signing out… and a failed Sign out", async ({
+test("the header's account panel is readable: the name, the email, the role, Back to app.gahyki.com, Signing out… and a failed Sign out", async ({
   page,
   archive,
 }) => {
@@ -127,6 +127,7 @@ test("the header's account panel is readable: the name, the email, the role, Sig
   release();
   await expect(panel.getByRole("alert")).toBeVisible();
   await expect(panel.getByText("Robin Example")).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Back to app.gahyki.com" })).toBeVisible();
   expect(await lowContrast(page)).toEqual([]);
 });
 
