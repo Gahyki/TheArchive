@@ -74,6 +74,20 @@ object EnvValues {
         return raw.trimEnd('/')
     }
 
+    private val PUBLIC_HTTPS_ORIGIN =
+        Regex("^https://((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?::([0-9]{1,5}))?$")
+
+    /**
+     * The store's https origin with a public host name: no IP address, localhost or *.localhost, user, path, query
+     * or fragment (openapi/cases/store-url.json). The web's deploy takes ARCHIVE_STORE_URL by the same rule
+     * (web/deployedStore.ts).
+     */
+    fun isPublicHttpsOrigin(url: String): Boolean {
+        val match = PUBLIC_HTTPS_ORIGIN.matchEntire(url) ?: return false
+        val port = match.groups[2]?.value?.toInt() ?: 443
+        return !match.groupValues[1].lowercase().endsWith(".localhost") && port in 1..65535
+    }
+
     /** The web app's origins on loopback, the default allow list. */
     fun defaultWebOrigins(settings: Settings): List<String> {
         val port = port(settings.get("ARCHIVE_WEB_PORT"), "ARCHIVE_WEB_PORT", DEFAULT_WEB_PORT)

@@ -209,6 +209,20 @@ class ConfigTest {
         }
     }
 
+    @Test
+    fun `a public https store origin follows the shared cases, and every one the rule takes is a store URL the api starts with`() {
+        val cases = TestJson.mapper.readTree(javaClass.getResource("/openapi/cases/store-url.json")!!.readText())
+        for (case in cases.group("publicHttps")) {
+            val value = case.path("value").asString()
+            val refused = case.path("refused").asBoolean()
+            assertEquals(!refused, EnvValues.isPublicHttpsOrigin(value.trim().trimEnd('/')), case.toString())
+            if (!refused) {
+                assertTrue(EnvValues.isPublicHttpsOrigin(config("ARCHIVE_STORE_URL" to value).storeUrl), case.toString())
+                assertTrue(EnvValues.isPublicHttpsOrigin(config("ARCHIVE_STORE_INTERNAL_URL" to value).storeInternalUrl), case.toString())
+            }
+        }
+    }
+
     private val webOrigins = listOf("https://archive.gahyki.com")
     private val sessionBytes = ByteArray(32) { (it * 7 + 1).toByte() }
     private val clientSecret = "fake-client-secret-" + "a".repeat(29)

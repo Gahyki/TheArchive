@@ -27,6 +27,7 @@ class CasesTest {
             "names.json" to setOf("about", "displayNames", "personNames"),
             "partial-dates.json" to setOf("about", "valid", "invalid", "newestFirst", "future"),
             "sort.json" to setOf("about", "cases"),
+            "store-url.json" to setOf("about", "publicHttps"),
         )
         val dir = Path.of(javaClass.getResource("/openapi/cases")!!.toURI())
         assertEquals(groups.keys.sorted(), Files.list(dir).use { files -> files.map { it.fileName.toString() }.sorted().toList() })
@@ -63,6 +64,18 @@ class CasesTest {
                 assertTrue(case.path("value").isNull || case.path("value").isString, "$group: $case")
                 assertTrue(!case.has("refused") || case.path("refused").asBoolean(false), "$group: $case")
             }
+        }
+    }
+
+    @Test
+    fun `every store URL case has a value and either the origin it names or a refusal`() {
+        for (case in file("store-url.json").path("publicHttps").values()) {
+            assertTrue(case.path("value").isString, case.toString())
+            assertTrue(
+                case.propertyNames().toSet() == setOf("value", "origin") && case.path("origin").isString ||
+                    case.propertyNames().toSet() == setOf("value", "refused") && case.path("refused").asBoolean(false),
+                case.toString(),
+            )
         }
     }
 }

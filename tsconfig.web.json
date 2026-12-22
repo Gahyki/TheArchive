@@ -9,5 +9,5 @@
     "useDefineForClassFields": true,
     "resolveJsonModule": true
   },
-  "include": ["web/src", "web/csp.ts"]
+  "include": ["web/src", "web/csp.ts", "web/deployedStore.ts"]
 }
