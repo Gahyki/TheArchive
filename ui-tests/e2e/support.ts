@@ -92,7 +92,7 @@ export function watchAnswers(context: BrowserContext): () => Promise<void> {
     answers.push(responseText(response).then((text) => expectNoLeak(text, `${response.request().method()} ${response.url()}`)));
   };
   context.on("response", onResponse);
-  // Answers that come while these are read are read too; then it stops, so none is still being read when the context closes.
+  // Answers that come while these are read are read too; then it stops, so once the wait passes none is still being read when the context closes.
   return async () => {
     try {
       for (let read = 0; read < answers.length; ) {
