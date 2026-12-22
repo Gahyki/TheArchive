@@ -10,13 +10,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo="$work/repo"
 mkdir -p "$repo/scripts" "$work/bin"
 cp "$here/api-image.sh" "$repo/scripts/"
-# docker records every call; the build writes 100 numbered lines to stderr; Postgres saves the
-# password it was given and the api its database URL; the api's log is 50 numbered lines.
+# docker records every call; the build lists the temp dir and writes 100 numbered lines to stderr;
+# Postgres saves the password it was given and the api its database URL; the api's log is 50
+# numbered lines.
 cat > "$work/bin/docker" << 'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$IMAGE_TEST_OUT/docker.calls"
 case "$1:$*" in
   build:*)
+    ls -A "$TMPDIR" > "$IMAGE_TEST_OUT/tmp-during-build"
     for i in $(seq 1 100); do echo "build line $i" >&2; done
     exit "${IMAGE_TEST_BUILD_RC:-0}"
     ;;
@@ -79,7 +81,10 @@ expect "the api reaches Postgres on loopback with its password" "$(sed "s#:$pw@#
 expect "the password is random and never printed, nor on docker's command line" \
   "$([[ $pw =~ ^[0-9a-f]{32}$ ]] && ! grep -q -F -e "$pw" "$out/stdout" "$out/stderr" "$out/docker.calls" && echo hidden)" "hidden"
 expect "both containers and the network are removed" "$(cleaned)" "rm -f $api $db|network rm $net|"
-expect "and the build's log" "$(ls -A "$out/tmp")" ""
+# during: what the temp dir held while the build ran, with the random end of each name dropped.
+during() { sed -E 's/^(archive-api-t[a-z]+-build\.).+$/\1*/' "$out/tmp-during-build" | tr '\n' '|'; }
+expect "the build's log is a temp file while the build runs" "$(during)" "archive-api-tpass-build.*|"
+expect "and is gone at the end" "$(ls -A "$out/tmp")" ""
 
 run signin IMAGE_TEST_ME=200
 read -r api db net <<< "$(made)"
@@ -103,7 +108,7 @@ run build IMAGE_TEST_BUILD_RC=1
 expect "a failed build fails before anything starts, shows the last 80 lines of docker's output, and still cleans up" \
   "$rc:$(tr '\n' '|' < "$out/stdout"):$(sed -E 's/-[0-9]+( |$)/-<pid>\1/g' "$out/docker.calls" | tr '\n' '|')" \
   "1:$(seq 21 100 | sed 's/^/build line /' | tr '\n' '|')image=1|:build -f api/Dockerfile -t archive-api-tbuild .|rm -f archive-api-tbuild-api-<pid> archive-api-tbuild-db-<pid>|network rm archive-api-tbuild-<pid>|"
-expect "and removes the build's log" "$(ls -A "$out/tmp")" ""
+expect "and removes the build's log, the one temp file it made" "$(during):$(ls -A "$out/tmp")" "archive-api-tbuild-build.*|:"
 
 # usage <args...>: api-image.sh's status and whether it called docker.
 usage() {
