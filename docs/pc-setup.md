@@ -101,6 +101,12 @@ the public key, refuses to start with the private key in its env, and answers
    when it fails, and only after the data dir's disk is there (if the disk
    comes later the store answers 503 until it does). Its log may name the
    data dir and ffmpeg's messages; it stays on that machine.
+5. Keep the machine's clock synced with the system's time service. The store
+   allows 60 s between its clock and the api's when it checks a grant
+   (`Grants.CLOCK_TOLERANCE_SECONDS`). A clock more than a minute behind
+   refuses every grant. One ahead ends every grant early, by how far it is
+   ahead less that minute: about 3 minutes ahead, complete and delete
+   grants, which live 2 minutes, are refused at once.
 
 While the machine is off the store is away, and the status says
 the machine is off, which is true.
@@ -118,14 +124,36 @@ Not verified. What the tunnel must do:
   store stays on 127.0.0.1), and no router port forward or firewall rule is
   needed. The tunnel's credentials are a secret: readable only by its own
   account, never in the repo.
+- Its client starts at boot and restarts when it fails, like the store.
+- Every method the store answers passes: GET, HEAD, POST, PATCH, DELETE, and
+  OPTIONS for the browsers' CORS preflights.
+- Request headers pass as sent: `Authorization`, `Content-Type`
+  (`application/offset+octet-stream` on a chunk), `Content-Length`,
+  `Upload-Offset`, `Range`, `Origin`, and the preflight's
+  `Access-Control-Request-Method` and `Access-Control-Request-Headers`. A
+  chunk keeps its `Content-Length`: the store refuses one sent without it
+  (re-chunked) with 400.
+- Every answer header passes as the store sent it, among them
+  `Content-Type` (a file's real type: every answer has `nosniff`),
+  `Content-Disposition` (its file name, and an attachment for
+  `?download=1`), `Upload-Offset`, `Upload-Length`, `Content-Length`,
+  `Content-Range`, `Accept-Ranges`, the CORS headers and its security
+  headers.
 - Request bodies of at least 8 MiB: the web sends uploads in 8 MiB chunks
   (the store takes up to 64 MiB).
 - Slow answers: `complete` reads the whole file before it answers, and the
   api waits 30 s before it says the upload took too long and is kept. A
   tunnel that gives up on a slow answer sooner cuts that short. How long a
   5 GB video takes there is not measured.
-- Range requests (video seeking) pass through, and nothing is cached: the
-  store answers `Cache-Control: no-store`.
+- Range requests (video seeking) pass through, nothing is cached and nothing
+  is compressed: the store answers `Cache-Control: no-store`, and ranges and
+  lengths count the bytes it sends.
+- No login page, bot check or challenge in front of the store: browsers
+  call it from the web's pages, and the api calls it from Vercel, and
+  neither can answer one.
+- Query strings pass unchanged (`?grant=`, `?download=1`), and neither the
+  tunnel nor its provider logs or keeps request URLs or query strings: a
+  view grant can ride in `?grant=` and lives 30 minutes.
 - With the machine off, the tunnel answers with its own error page. It has no
   `ApiError` body, so the api counts it as off, never as the store's refusal
   (tested with a fake store).
@@ -139,11 +167,13 @@ same sitting, so the first time archive.gahyki.com answers, owner and
 premium accounts can sign in. The database stays empty and there is no
 store; the store and the grant key come only after sign-in is verified.
 
-What the repo sets, in `vercel.json`:
+What the repo sets, in `vercel.ts`, which Vercel runs at build time:
 
 - Two services. `web` is the Vite build, checked by
-  `scripts/check-web-build.sh`, with the headers `web/csp.ts` gives when
-  there is no store (`web/tests/vercelConfig.test.ts` keeps the two equal).
+  `scripts/check-web-build.sh`, with the headers `web/csp.ts` gives for the
+  `ARCHIVE_STORE_URL` setting, or for no store while it is unset
+  (`web/deployedStore.ts`; `web/tests/vercelConfig.test.ts` keeps them
+  equal). That setting is the only one `vercel.ts` reads.
   `api` is `api/Dockerfile` on Vercel's Container runtime.
 - `/api` and `/api/...` go to the api; everything else goes to the web. A
   path the web doesn't have is a 404: there is no fallback page.
@@ -165,6 +195,22 @@ Checked locally: the image reaches a Postgres with TLS whose certificate
 it trusts and whose name matches, and stops at start when the certificate's
 name is wrong or its CA unknown.
 
+`vercel.ts` was checked locally only, compiled and loaded the way Vercel's
+public CLI does it. That CLI, once it finds `vercel.ts`, runs an install at
+the repo root before it compiles the file: the project's Install Command
+when one is set, else its own `npm install`. `vercel.ts` can't set that
+one, only each service's. Not verified on a real build: that Vercel's own
+build does the same, and with which Node (with the repo's `engine-strict`
+and its Node 26 range, npm refuses another Node with `EBADENGINE`); that
+Vercel reads `git.deploymentEnabled` from `vercel.ts` (Vercel's docs show
+it there, https://vercel.com/docs/project-configuration/git-configuration;
+After deploy checks it); and that Production settings reach `vercel.ts`.
+A local `vercel build` also loads the clone's `.env` files before it
+compiles, though not over a value the shell or `vercel pull`'s file under
+`.vercel/` already set, so in a clone whose `.env` has the loopback
+`ARCHIVE_STORE_URL` it would stop there (not tried; no repo script runs
+it).
+
 ### Steps
 
 1. TheWeb first, in its checkout and its Vercel project (TheWeb's
@@ -183,8 +229,11 @@ name is wrong or its CA unknown.
 2. Merge the PR to `main`.
 3. In Vercel: Add New, Project, import `Gahyki/TheArchive`.
    - Hobby works: the repo belongs to a user, not an organization.
-   - Keep the repo root as Root Directory, and override no build setting;
-     `vercel.json` sets them.
+   - Keep the repo root as Root Directory, and override no build setting,
+     the Install Command included: `vercel.ts` sets each service's install
+     and build. The project's Install Command is only for the install
+     before `vercel.ts` compiles (above); leave it unset unless step 7
+     shows `EBADENGINE`.
    - Importing starts a production build of `main` at once. Its api can't
      answer yet (no `HOST`, `PORT`, database or sign-in settings). That is
      expected, and no domain is attached yet.
@@ -203,11 +252,24 @@ name is wrong or its CA unknown.
 6. Deployments: Redeploy the production deployment. Vercel applies changed
    settings only to new deployments.
 7. Within the hour (Hobby keeps runtime logs for 1 hour), read the logs:
-   - Build: both services built. Note native-image's time and peak memory,
+   - Build: no `Failed to compile vercel.ts` and no `EBADENGINE` (the
+     CLI logs a compile that works only at debug level, so expect no line
+     for it). Once it finds `vercel.ts`, the public CLI logs
+     `Installing dependencies before config compilation...` while the
+     project's Install Command is unset (set: `Running install command
+     before config compilation...`; set empty: no line); whether Vercel's
+     build does is not verified. Both services built.
+     Note native-image's time and peak memory,
      its `Finished generating 'archive-api' in ...` and `Peak RSS` lines
      (locally, on a large machine: 47 s and 5.85 GB; nothing is measured on
      Vercel). Its `target machine: compatibility` and `set via '-Xmx5g'`
      lines show the build flags took.
+   - If `EBADENGINE` shows in the install before `vercel.ts` compiles:
+     override the project's Install Command with an empty value and
+     Redeploy. The public CLI then skips that install (`vercel.ts` imports
+     no package, so it compiles without one), and each service still runs
+     its own. Not verified: that the dashboard takes an empty value, and
+     that Vercel's build skips it too.
    - Runtime: first open the deployment's own URL with `/api/health` once,
      so a container starts and writes its log. Then: Flyway applied V1 and V2 (`Successfully applied 2
      migrations`), `OpenID Connect sign-in is on.`, `Tomcat started on port
@@ -276,17 +338,38 @@ Never set, in any environment:
   `BETTER_AUTH_*`, `OIDC_*`): the Archive reads none of them, so copied over
   they only mislead, and `OIDC_SIGNING_KEY` is TheWeb's private key.
 
-Later, not now (the api starts without them):
+Later, not now (the api starts without them), once real sign-in is
+verified and the store runs behind its tunnel (sections 1 to 3):
 
-- `ARCHIVE_STORE_URL=https://<STORE_HOST>`, once real sign-in is verified
-  and the store runs behind its tunnel (sections 1 to 3). The web's CSP must
-  then name the store's origin, and `vercel.json` can't, since the store's
-  host never goes in the repo. So first the web's headers must take it from
-  a Vercel setting at build or request time (not built).
-- `ARCHIVE_GRANT_PRIVATE_KEY`, with `ARCHIVE_STORE_URL`: the private half, on
-  Vercel and nowhere else, Production only, sensitive (Keys, below).
-- `ARCHIVE_MAX_FILE_BYTES`, with the store, only if the cap isn't the 5 GiB
-  default; then the same as the store's `ARCHIVE_STORE_MAX_FILE_BYTES`.
+1. First add `<STORE_HOST>` and the tunnel provider's name to each clone's
+   `.git/leak-patterns` (`docs/architecture.md`, Never leak anything about
+   the owner's machine), before any file or commit names them, and keep
+   both out of PR and issue text.
+2. Set `ARCHIVE_STORE_URL=https://<STORE_HOST>` and
+   `ARCHIVE_GRANT_PRIVATE_KEY` together, Production only, the key
+   sensitive: the private half, on Vercel and nowhere else (Keys, below).
+   `ARCHIVE_STORE_URL` must be the store's https origin: the tunnel's
+   public host name and nothing after it. Any other value, such as one with
+   a path, query or user, an IP address or localhost, stops the build with
+   `ARCHIVE_STORE_URL must be the store's https origin ...`, which never
+   shows the value. The check reads only the form: a name that isn't
+   public, or whose DNS points at a private address, passes. By Vercel's
+   docs, the domain moves only after a successful deployment
+   (https://vercel.com/docs/deployments), so the site stays on the one
+   before (not tried).
+   With the key but without a good store URL, the api starts with grants
+   off and logs `Grants are off: ...`.
+3. Redeploy. `vercel.ts` reads `ARCHIVE_STORE_URL` only at build time, so a
+   new value takes effect only in a new deployment.
+4. The checks below (After deploy, and section 6).
+
+From then on the store's host is public: the CSP on every page, the one
+before sign-in too, names it, so anyone can see whether the machine is on
+(What the owner decides).
+
+Also later, with the store: `ARCHIVE_MAX_FILE_BYTES`, only if the cap isn't
+the 5 GiB default; then the same as the store's
+`ARCHIVE_STORE_MAX_FILE_BYTES`.
 
 ### After deploy
 
@@ -301,6 +384,10 @@ The api:
 
 - Health: `curl -s $H/api/health` gives 200 and `{"status":"ok"}`. Use
   GET: a HEAD on health gets 401.
+- Once `ARCHIVE_STORE_URL` and the key are set: within the hour after that
+  health call, which starts an instance, the api's runtime log has
+  `Grants are on.` and no `Grants are off` line. An instance writes it
+  once, when it starts.
 - Sign-in's start: `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' $H/api/auth/sign-in`
   gives 302 and `https://app.gahyki.com/api/oauth2/authorize?response_type=code&client_id=archive&...`.
   A 503 means the api can't read TheWeb's discovery document; its log says
@@ -337,17 +424,30 @@ The api:
 
 The web:
 
-- `curl -sI $H/` gives 200 and the 5 headers from `vercel.json`, plus
-  Vercel's own. TheWeb's site gets `strict-transport-security:
-  max-age=63072000` from Vercel itself on its static pages (read on
-  2026-12-19), so `vercel.json` sets no HSTS.
+- `curl -sI $H/` gives 200 and the 5 headers from `vercel.ts`, plus
+  Vercel's own. While `ARCHIVE_STORE_URL` is unset they are the same as
+  before `vercel.ts`: every CSP source is `'self'`. TheWeb's site gets
+  `strict-transport-security: max-age=63072000` from Vercel itself on its
+  static pages (read on 2026-12-19), so `web/csp.ts` sets no HSTS.
+- Once `ARCHIVE_STORE_URL` is set: the CSP names `https://<STORE_HOST>` in
+  `img-src`, `media-src` and `connect-src`, and ends with
+  `upgrade-insecure-requests`.
 - One `/assets/...` file that `index.html` names gives 200 with `immutable`.
 - `/?folder=$U` gives 200 and the same `index.html`.
 - `/nope` gives 404 (no fallback, by design).
 - In a browser: "You're not signed in" and Sign in, with no CSP errors in
   the console.
 - Whether `strict-transport-security` is on `/` and on `/api/health`. If `/`
-  lacks it, add it to `web/csp.ts` and `vercel.json`.
+  lacks it, add it to `web/csp.ts`; `vercel.ts` takes the headers from
+  there.
+
+Only `main` deploys: push a throwaway branch, check that Deployments shows
+nothing for it, then delete the branch. If a deployment shows up for it,
+Vercel isn't reading `git.deploymentEnabled` from `vercel.ts`, and every
+branch push builds a Preview, with no settings (the table above). Delete
+that deployment, and turn branch builds off in the project's Git settings
+before pushing another branch (not verified how, for a project with
+services).
 
 Sign-in, in a browser:
 
@@ -387,12 +487,25 @@ If the first start fails:
 - Every new instance connects to Neon and runs Flyway before it answers,
   health included, so health fails while Neon is down.
 
+To go back to the deployment before, use Instant Rollback. On Hobby it goes
+back only to the deployment just before the current one. It also stops
+moving the production domain to new deployments: later pushes to `main`
+don't go live until you Promote one or undo the rollback
+(https://vercel.com/docs/instant-rollback, read on 2026-12-22).
+
 ## 5. Keys
 
 - Make the pair on a trusted machine: `scripts/grant-keys.sh` prints both.
-  The private half goes to Vercel's env only (Production, with the store;
-  section 4, Later); the public half to the store's env. Don't run `scripts/grant-keys.sh --write` on the store's machine: it
+  The private half goes to Vercel's env only (Production, with
+  `ARCHIVE_STORE_URL`; section 4, Later); the public half to the store's env. Don't run `scripts/grant-keys.sh --write` on the store's machine: it
   writes the private key into that copy's `.env`.
+- The script prints each key as `NAME="..."`, for `.env`. Paste only what
+  is between the double quotes into Vercel's Value field. A key with the
+  quotes stops the api at start with `ARCHIVE_GRANT_PRIVATE_KEY is not a PEM
+  private key` (the store: `ARCHIVE_GRANT_PUBLIC_KEY is not a PEM public
+  key`). Not verified: that the Value field keeps quotes as typed, what
+  Vercel does with them when a whole `.env` is pasted into the Key field,
+  and whether the store's service manager drops them from its env file.
 - To rotate: the new public key in the store's env and restart the store,
   then the new private key on Vercel. Grants in flight are refused once; the
   web asks for new ones (at most twice), and uploads resume.
