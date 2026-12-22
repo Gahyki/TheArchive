@@ -24,6 +24,9 @@ class MigrationTest {
     private lateinit var url: DatabaseUrl
     private var blobs = 0
 
+    /** The root folders as the migrations left them, before any test here adds its own. */
+    private lateinit var seededRoots: List<List<String>>
+
     private fun flyway() = Flyway.configure()
         .dataSource(url.jdbcUrl, url.user, url.password)
         .locations("classpath:db/migration")
@@ -35,6 +38,11 @@ class MigrationTest {
         url = DatabaseUrl.parse(TestDatabase.fresh())
         assertEquals(flyway().info().pending().size, flyway().migrate().migrationsExecuted)
         assertEquals(0, flyway().migrate().migrationsExecuted)
+        seededRoots = sql { connection ->
+            connection.createStatement().executeQuery("select id, name, visibility, owner_sub from folders where parent_id is null").use { rows ->
+                buildList { while (rows.next()) add(listOf(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4))) }
+            }
+        }
     }
 
     private fun <T> sql(block: (Connection) -> T): T =
@@ -83,12 +91,7 @@ class MigrationTest {
 
     @Test
     fun `seeds exactly one public root`() {
-        val roots = sql { connection ->
-            connection.createStatement().executeQuery("select id, name, visibility, owner_sub from folders where parent_id is null").use { rows ->
-                buildList { while (rows.next()) add(listOf(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4))) }
-            }
-        }
-        assertEquals(listOf(listOf(Folders.PUBLIC_ROOT_ID.toString(), "Public", "public", Folders.SYSTEM_SUB)), roots)
+        assertEquals(listOf(listOf(Folders.PUBLIC_ROOT_ID.toString(), "Public", "public", Folders.SYSTEM_SUB)), seededRoots)
         assertFailsWith<SQLException> { execute("insert into folders (name, visibility, owner_sub) values ('Other', 'public', 'x')") }
     }
 
