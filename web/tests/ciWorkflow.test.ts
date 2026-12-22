@@ -160,9 +160,10 @@ test("the e2e job runs the end-to-end tests, and the native job checks every pin
   assertInOrder("native", [
     [
       "for try in 1 2 3; do",
-      "  ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help && break",
+      '  ./gradlew --no-daemon --info -Pnative --write-verification-metadata sha256 --dry-run help > "$RUNNER_TEMP/pins.log" 2>&1 && break',
+      '  cat "$RUNNER_TEMP/pins.log"',
       '  [ "$try" -lt 3 ] || exit 1',
-      '  rm -rf "${GRADLE_USER_HOME:?}/caches"',
+      `  rm -rf "\${GRADLE_USER_HOME:?}/caches"`,
       "  sleep $((try * 30))",
       "done",
       "cmp gradle/verification-metadata.dryrun.xml gradle/verification-metadata.xml",
