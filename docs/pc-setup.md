@@ -254,10 +254,11 @@ it).
 7. Within the hour (Hobby keeps runtime logs for 1 hour), read the logs:
    - Build: no `Failed to compile vercel.ts` and no `EBADENGINE` (the
      CLI logs a compile that works only at debug level, so expect no line
-     for it). The public CLI logs
-     `Installing dependencies before config compilation...` when it finds
-     `vercel.ts`; whether Vercel's build does is not verified. Both
-     services built.
+     for it). Once it finds `vercel.ts`, the public CLI logs
+     `Installing dependencies before config compilation...` while the
+     project's Install Command is unset (set: `Running install command
+     before config compilation...`; set empty: no line); whether Vercel's
+     build does is not verified. Both services built.
      Note native-image's time and peak memory,
      its `Finished generating 'archive-api' in ...` and `Peak RSS` lines
      (locally, on a large machine: 47 s and 5.85 GB; nothing is measured on
