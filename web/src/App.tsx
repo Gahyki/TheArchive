@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { SignInNotice } from "./auth.js";
+import { AccountPanel } from "./components/AccountPanel.js";
 import { AnnouncerProvider } from "./components/Announcer.js";
 import { Library } from "./components/Library.js";
-import { SessionGate, SignOutButton, SignOutError } from "./components/SessionGate.js";
+import { SessionGate } from "./components/SessionGate.js";
 import { StatusChip } from "./components/StatusChip.js";
 import { StatusProvider } from "./components/StatusProvider.js";
-import { quietButtonClass } from "./components/ui.js";
 import { type Session, useSession } from "./hooks/useSession.js";
 import { useSignOut } from "./hooks/useSignOut.js";
 
@@ -41,13 +41,11 @@ export function App({ notice }: { notice: SignInNotice | null }) {
             <h1 className="text-sm font-light uppercase tracking-[0.35em] text-neutral-100">Archive</h1>
             {signedIn ? (
               <>
-                {/* Phones: Sign out on the title's line, the status on the next. */}
-                <div className="order-last flex w-full min-w-0 items-center gap-3 sm:order-none sm:ml-auto sm:w-auto">
+                {/* Phones: the Account button on the title's line, the status on the next. */}
+                <div className="order-last flex w-full min-w-0 items-center sm:order-none sm:ml-auto sm:w-auto">
                   <StatusChip />
-                  <span className="hidden truncate text-xs text-white/55 sm:inline">{session.account.email}</span>
                 </div>
-                <SignOutButton signOut={signOut} className={quietButtonClass} />
-                <SignOutError signOut={signOut} className="order-last w-full sm:text-right" />
+                <AccountPanel account={session.account} signOut={signOut} />
               </>
             ) : null}
           </header>

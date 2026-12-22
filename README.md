@@ -115,7 +115,7 @@ committed HEADs (the TheWeb checkout needs its `node_modules`):
 
 ```
 scripts/e2e-theweb.sh <theweb-checkout> local 4740    # ports 4740-4748; TheWeb's app host is app.localhost:4745
-ARCHIVE_E2E_SLOW=1 scripts/e2e-theweb.sh <theweb-checkout> local 4740    # and a TheWeb sign-out reaching the Archive (5 minutes)
+ARCHIVE_E2E_SLOW=1 scripts/e2e-theweb.sh <theweb-checkout> local 4740    # and a TheWeb sign-out and name change reaching the Archive (5 minutes)
 ```
 
 `ARCHIVE_E2E_NATIVE=1` runs it on the api's native image.

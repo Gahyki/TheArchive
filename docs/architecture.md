@@ -689,15 +689,15 @@ clears both cookies.
 
 - `GET /api/auth/sign-in` (start): a new state, nonce and PKCE verifier go in
   the state cookie, then a 302 to the provider's authorize endpoint (scope
-  `openid email`). A provider that doesn't answer, or a discovery document the
-  api doesn't take, is 503 `sign_in_unavailable`.
+  `openid email profile`). A provider that doesn't answer, or a discovery
+  document the api doesn't take, is 503 `sign_in_unavailable`.
 - `GET /api/auth/callback`: the state cookie is cleared whatever happens.
   `iss` must be the issuer and `state` the cookie's (compared in constant
   time); then the code is swapped with the verifier, the ID token checked, and
-  its claims made an account (`Oidc.accountFrom`: `sub`, a verified email and
-  a known role). A 303 to `/` with the session cookie, or to
-  `/#sign-in=failed` with none. A member gets a session too, then 403 on every
-  account route (`AccessPolicy.admits`).
+  its claims made an account (`Oidc.accountFrom`: `sub`, a verified email, a
+  known role, and the first and last name when both fit). A 303 to `/` with
+  the session cookie, or to `/#sign-in=failed` with none. A member gets a
+  session too, then 403 on every account route (`AccessPolicy.admits`).
 - `POST /api/auth/sign-out` (the Origin check applies): revokes the session's
   refresh token at the provider, which ends its whole token family there,
   and clears both cookies whatever the provider answers; 204. The provider's
@@ -714,20 +714,21 @@ HMAC-SHA256 of its purpose under the session secret.
 | Cookie | Holds | Lives |
 | --- | --- | --- |
 | `archive-signin` | state, nonce, PKCE verifier, when sign-in started | 10 minutes; cleared at the callback, so used once |
-| `archive-session` | `sub`, email, role, the refresh token, when it signed in and when the role was read | 24 hours from sign-in, whatever happens in between |
+| `archive-session` | `sub`, email, role, the first and last name when there are both, the refresh token, when it signed in and when the role was read | 24 hours from sign-in, whatever happens in between |
 
 The 5-minute window: a role read less than 5 minutes ago is taken as it is,
 with no call. Once older, the next request reads it again before it is
 answered: the refresh grant, then userinfo with the new access token, which
-must name the same `sub`, and whose claims go through `Oidc.accountFrom`. A
-clear no (`invalid_grant`, userinfo refused, another `sub`, claims it
-refuses, a member role) ends the session at once (401, and the cookie
-cleared). No answer, a timeout, a 5xx or a 429 gets one more try, one for
-the whole read (refresh and userinfo together), each call within 5 s and all
-of it within 10 s, then ends it too. A good read rewrites
-the cookie (the new refresh token, the time it was read). Parallel requests
-with the same cookie share one read on an instance, and those that come
-within 30 s after take its outcome. The sign-in routes never read again. So a
+must name the same `sub`, and whose claims go through `Oidc.accountFrom`;
+its names replace the cookie's, so a name changed or removed at
+app.gahyki.com shows too. A clear no (`invalid_grant`, userinfo refused,
+another `sub`, claims it refuses, a member role) ends the session at once
+(401, and the cookie cleared). No answer, a timeout, a 5xx or a 429 gets
+one more try, one for the whole read (refresh and userinfo together), each
+call within 5 s and all of it within 10 s, then ends it too. A good read
+rewrites the cookie (the new refresh token, the names, the time it was
+read). Parallel requests with the same cookie share one read on an
+instance, and those that come within 30 s after take its outcome. The sign-in routes never read again. So a
 sign-out at app.gahyki.com, `owner:sign-out`, a member's removal or a role
 change reaches the Archive within 5 minutes, and an app.gahyki.com that
 doesn't answer signs Archive users out at their next read. Until then a
@@ -768,12 +769,38 @@ a refresh that worked, and an ended session fails at the refresh. A standard
 error the provider sends the browser back with, once the state checks out,
 is a WARN too, but for `access_denied` (the account refused).
 
+The first and last name come from the `profile` scope's `given_name` and
+`family_name` (TheWeb sends them only when the account has both) and are
+shown, never checked (`AccountRules`): both or neither, each 1 to 100
+characters, not blank and without control characters. One alone, names that
+don't fit and ones of another type are dropped, both, and never refuse a
+sign-in or end a session; local sign-in has none. A provider that doesn't
+grant `profile` sends none, and a refresh keeps the scopes first granted, so
+such a session has none until its next sign-in. The names count towards the
+session cookie's size: at 100 characters each they fit with the longest
+`sub` and refresh token and a 254-character email. Names that alone would
+make it too long are dropped (`OidcClient.sealSession`); claims too long
+without them (a much longer email) still fail sign-in, or end the session.
+`GET /api/me` answers the account: `sub`, `email`, `role`, and `firstName`
+and `lastName`, both null unless there are both.
+
 The web: Sign in is a link to the start route (`web/src/auth.ts`). The
 callback's `#sign-in=failed` or `#sign-in=unavailable` is read once at load,
 taken out of the address and shown on the signed-out page ("Sign-in didn't
 work. Try again.", "Sign-in isn't set up yet."), until an Archive sign-out.
-Sign out, in the header and on the refused page, POSTs sign-out, then shows
-the signed-out page, with the focus on its heading and its note announced.
+Signed in, the header holds the PC status and the Account button, the person
+icon of app.gahyki.com's landing (`web/src/components/AccountPanel.tsx`). Its
+panel shows what app.gahyki.com's Account tab does: the name when there are
+both, the email, the role (Owner or Premium), then Sign out, which reads the
+email. Escape (focus back on the button), a click or tap outside, or focus
+moving to another control closes it. Sign out, in that panel and on the
+refused page, POSTs sign-out, then shows the signed-out page, with the focus
+on its heading and its note announced. While the panel's is out, a polite
+status line under it says "Signing out…", as app.gahyki.com's does, until
+the answer comes. A failed one says why in the panel, in that line's place,
+and the panel stays open, or opens again when focus is on the button or
+nowhere; with focus elsewhere only screen readers hear it until the panel
+opens. The panel opens scrolled to show it.
 
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
@@ -948,7 +975,8 @@ caught up with the store's next answer, and an upload and View that fail
 with a plain sentence, then finish with Retry and Try again once it is back;
 private and shared folders refused, and someone else's of each hidden (its
 link says the folder isn't here);
-members and signed-out callers refused; the Origin check; a quota refusal
+members and signed-out callers refused; the account panel with local
+sign-in's account; the Origin check; a quota refusal
 before a byte is stored; grants signed with another key, changed, or past
 their time; HTML and SVG refused from their bytes. Each e2e test checks every
 answer its pages got, and its page, for the data dir or its name (`watched`
@@ -972,17 +1000,23 @@ with one throwaway Postgres and fresh keys and secrets. Before any browser it
 checks TheWeb's discovery document and that the api can start a sign-in (the
 api reaches `app.localhost` as a browser does; Java takes its IPv4 address
 first, where the preview listens). `ui-tests/e2e-theweb/` then covers: a
-premium account through TheWeb's form (password and a TOTP code from the
-fixture's secret, each step used once) and back signed in, with just the
-session cookie and its flags; an Archive sign-out, 401 after, and TheWeb
-refusing the session's last refresh token (so the revoke happened); a second
-sign-in straight through; a forged callback state signing nobody in, and the
-state cookie gone after one try; the owner; a member's refused page; no page
-error at either site; and no secret, code, state, nonce, verifier, refresh
-token or cookie in either server's log. `ARCHIVE_E2E_SLOW=1` adds a sign-out
-at TheWeb and a move to member there (the fixture's `/test-only/role`), each
-ending the Archive session once its role is 5 minutes old;
-`ARCHIVE_E2E_NATIVE=1` runs the api's native image.
+premium account, registered with a first and last name, through TheWeb's
+form (password and a TOTP code from the fixture's secret, each step used
+once) and back signed in, with just the session cookie and its flags, the
+names from the profile scope in it; its Account panel showing the same lines
+as TheWeb's own Account tab on its landing (the name, the email, Premium);
+an Archive sign-out from the panel, 401 after, and TheWeb refusing the
+session's last refresh token (so the revoke happened); a second sign-in
+straight through; a forged callback state signing nobody in, and the state
+cookie gone after one try; the owner, which TheWeb's fixture makes with no
+names, with no name line in the panel, then with the name once saved at
+TheWeb (`account/name`) and signed in again, each as on TheWeb's landing; a
+member's refused page; no page error at either site; and no secret, code,
+state, nonce, verifier, refresh token or cookie in either server's log.
+`ARCHIVE_E2E_SLOW=1` adds a sign-out at TheWeb and a move to member there
+(the fixture's `/test-only/role`), each ending the Archive session, and a
+name changed there showing in the Archive's panel, once its role is 5
+minutes old; `ARCHIVE_E2E_NATIVE=1` runs the api's native image.
 
 ## Running and checking
 
@@ -1021,8 +1055,8 @@ ending the Archive session once its role is 5 minutes old;
   runs every `scripts/*.test.sh` (below).
 - `scripts/e2e-theweb.sh <theweb-checkout> <name> <portbase>`: sign-in
   through TheWeb (End-to-end tests), on `<portbase>` to `<portbase>+8`. The
-  TheWeb checkout needs its `node_modules`; its HEAD needs the provider and
-  the app-host fixture's OIDC settings.
+  TheWeb checkout needs its `node_modules`; its HEAD needs the provider with
+  the profile scope and the app-host fixture's OIDC settings.
 - `scripts/ui.sh <worktree> <name> <portbase> [pgport]`: Playwright on the
   committed HEAD in a temp copy, web on `<portbase>`; `ARCHIVE_E2E=1` adds the
   end-to-end projects (above) with a throwaway Postgres on `<pgport>` (0 or

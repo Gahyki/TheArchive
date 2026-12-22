@@ -52,6 +52,43 @@ class OidcClientTest {
     }
 
     @Test
+    fun `the names go round in the session cookie only as a pair, and a payload without them, or with ones of another type, is the session with none`() {
+        val client = client(OidcFixtures.REDIRECT_URL)
+        val named = Session("user_123", "premium@example.com", Role.PREMIUM, "fake-refresh-token-1", 1_000, 1_200, "Robin", "Example")
+        val back = assertNotNull(Session.from(client.session.open(client.session.seal(named.toJson()))))
+        assertEquals("Robin" to "Example", back.firstName to back.lastName)
+        assertFalse("Robin" in back.toString() || "Example" in back.toString())
+        val fields = listOf("sub", "email", "role", "rt", "signedInAt", "roleReadAt")
+        assertEquals(fields + listOf("firstName", "lastName"), named.toJson().properties().map { it.key })
+        for (half in listOf(
+            Session("user_123", "premium@example.com", Role.PREMIUM, "fake-refresh-token-1", 1_000, 1_200, "Robin", null),
+            Session("user_123", "premium@example.com", Role.PREMIUM, "fake-refresh-token-1", 1_000, 1_200, null, "Example"),
+            Session("user_123", "premium@example.com", Role.PREMIUM, "fake-refresh-token-1", 1_000, 1_200),
+        )) {
+            assertEquals(fields, half.toJson().properties().map { it.key })
+        }
+        val older = assertNotNull(Session.from(named.toJson().also { it.remove(listOf("firstName", "lastName")) }))
+        assertEquals(listOf("user_123", "fake-refresh-token-1", null, null), listOf(older.sub, older.refreshToken, older.firstName, older.lastName))
+        val odd = assertNotNull(Session.from(named.toJson().put("firstName", 7)))
+        assertEquals(null to "Example", odd.firstName to odd.lastName)
+    }
+
+    @Test
+    fun `the longest of everything a session holds, the longest names in three-byte letters too, still seals within a cookie's room`() {
+        val client = client(OidcFixtures.REDIRECT_URL)
+        val name = "\u540d".repeat(AccountRules.NAME_MAX_LENGTH)
+        val email = "a".repeat(64) + "@" + "b".repeat(185) + ".com"
+        val account = assertNotNull(AccountRules.account("\u540d".repeat(255), email, Role.PREMIUM, name, name))
+        assertEquals(254, account.email.length)
+        assertEquals(name to name, account.firstName to account.lastName)
+        val session = Session(account.sub, account.email, account.role, "t".repeat(1024), Long.MAX_VALUE, Long.MAX_VALUE, account.firstName, account.lastName)
+        assertTrue(ProviderClient.isToken(session.refreshToken))
+        val sealed = client.session.seal(session.toJson())
+        assertTrue(sealed.length <= SealedCookie.MAX_VALUE_LENGTH, "${sealed.length}")
+        assertEquals(name, Session.from(client.session.open(sealed))?.lastName)
+    }
+
+    @Test
     fun `a payload missing a field, with a field of the wrong type, or an unknown role is no session`() {
         val good = Session("user_123", "premium@example.com", Role.PREMIUM, "fake-refresh-token-1", 1_000, 1_200).toJson()
         for (name in listOf("sub", "email", "role", "rt", "signedInAt", "roleReadAt")) {

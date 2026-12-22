@@ -27,6 +27,19 @@ test("the landing page loads under the strict CSP, and the PC status shows", asy
   expect(statusCalls).toEqual([200]);
 });
 
+test("the Account button shows local sign-in's account from the real api: its email and role, and no name", async ({ watched: page }) => {
+  await page.goto("/");
+  const me = await checked(page.request.get("/api/me"), "api me");
+  expect(await me.json()).toEqual({
+    account: { sub: "dev:owner@example.com", email: "owner@example.com", role: "owner", firstName: null, lastName: null },
+  });
+  await page.getByRole("banner").getByRole("button", { name: "Account", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Account" });
+  const who = panel.getByText("owner@example.com", { exact: true }).locator("..").locator(":scope > *");
+  await expect(who).toHaveText(["owner@example.com", "Owner"]);
+  await expect(panel.getByRole("button", { name: "Sign out" })).toHaveAccessibleDescription("owner@example.com");
+});
+
 test("the api answers through the app's /api proxy, and the store answers health", async ({ watched: page, request }) => {
   const api = await checked(page.request.get("/api/health"), "the api's health");
   expect(api.status()).toBe(200);

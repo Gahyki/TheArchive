@@ -620,14 +620,28 @@ components:
       description: TheWeb's roles, highest first. Archive admits owner and premium.
       type: string
       enum: [owner, premium, member]
+    AccountName:
+      description: A first or last name from the provider's profile scope. Shown, never checked.
+      type: string
+      minLength: 1
+      maxLength: 100
     Account:
+      description: firstName and lastName are both null unless the provider sent both (given_name and family_name).
       type: object
       additionalProperties: false
-      required: [sub, email, role]
+      required: [sub, email, role, firstName, lastName]
       properties:
         sub: { type: string, minLength: 1, maxLength: 255 }
         email: { type: string, format: email }
         role: { $ref: "#/components/schemas/Role" }
+        firstName:
+          oneOf:
+            - $ref: "#/components/schemas/AccountName"
+            - type: "null"
+        lastName:
+          oneOf:
+            - $ref: "#/components/schemas/AccountName"
+            - type: "null"
     MeResponse:
       type: object
       additionalProperties: false

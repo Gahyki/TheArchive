@@ -14,7 +14,10 @@ enum class Role(@get:JsonValue val wire: String) {
     }
 }
 
-/** sub: the stable account id from sign-in. email: shown as the uploader, never checked. */
-data class Account(val sub: String, val email: String, val role: Role)
+/**
+ * sub: the stable account id from sign-in. email: shown as the uploader, never checked. firstName and lastName: the
+ * provider's given_name and family_name, shown in the account panel, never checked; both or neither (AccountRules).
+ */
+data class Account(val sub: String, val email: String, val role: Role, val firstName: String? = null, val lastName: String? = null)
 
 data class MeResponse(val account: Account)

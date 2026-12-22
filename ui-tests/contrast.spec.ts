@@ -110,6 +110,36 @@ test("the signed-out, refused and didn't-load screens are readable", async ({ pa
   expect(await lowContrast(page)).toEqual([]);
 });
 
+test("the header's account panel is readable: the name, the email, the role, Signing out… and a failed Sign out", async ({
+  page,
+  archive,
+}) => {
+  archive.account = { ...owner, firstName: "Robin", lastName: "Example" };
+  archive.fail("POST", /^\/api\/auth\/sign-out$/, 500, "internal", "Down.");
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/auth/sign-out",
+    async (route) => {
+      await released;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await page.goto("/");
+  await page.getByRole("banner").getByRole("button", { name: "Account", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Account" });
+  await panel.getByRole("button", { name: "Sign out" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Signing out…");
+  expect(await lowContrast(page)).toEqual([]);
+  release();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByText("Robin Example")).toBeVisible();
+  expect(await lowContrast(page)).toEqual([]);
+});
+
 test("dialogs are readable: a name error, and a delete to confirm", async ({ page, archive }) => {
   archive.asset("beach.jpg");
   await page.goto("/");

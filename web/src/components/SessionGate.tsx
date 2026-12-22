@@ -74,7 +74,7 @@ export function SessionGate({
   );
 }
 
-export function SignOutButton({ signOut, className }: { signOut: SignOut; className: string }) {
+function SignOutButton({ signOut, className }: { signOut: SignOut; className: string }) {
   return (
     <button type="button" onClick={signOut.signOut} disabled={signOut.pending} className={className}>
       Sign out
@@ -83,9 +83,9 @@ export function SignOutButton({ signOut, className }: { signOut: SignOut; classN
 }
 
 /** Why the last Sign out didn't work, if it didn't. */
-export function SignOutError({ signOut, className = "" }: { signOut: SignOut; className?: string }) {
+export function SignOutError({ signOut, id, className = "" }: { signOut: SignOut; id?: string; className?: string }) {
   return signOut.error ? (
-    <p role="alert" className={`text-xs text-rose-200 ${className}`}>
+    <p id={id} role="alert" className={`text-xs text-rose-200 ${className}`}>
       {signOut.error}
     </p>
   ) : null;

@@ -22,6 +22,17 @@ class OidcClient(val settings: OidcSettings, val provider: ProviderClient) {
 
     fun clear(cookie: SealedCookie): String = Cookies.header(cookie.name, "", 0, settings.secureCookies)
 
+    /**
+     * The session cookie's value and the session it holds: without the names when they alone would make it too long,
+     * so names never stop a sign-in or end a session. Too long without them: IllegalStateException.
+     */
+    fun sealSession(held: Session): SealedSession = try {
+        SealedSession(held, session.seal(held.toJson()))
+    } catch (tooLong: IllegalStateException) {
+        val unnamed = held.withoutNames() ?: throw tooLong
+        SealedSession(unnamed, session.seal(unnamed.toJson()))
+    }
+
     companion object {
         val STATE_MAX_AGE: Duration = Duration.ofMinutes(10)
         val SESSION_MAX_AGE: Duration = Duration.ofHours(24)
@@ -59,7 +70,8 @@ object Cookies {
 
 /**
  * What the session cookie holds, as a JSON tree (no class Jackson reflects
- * on, for the native image). Times are epoch seconds. toString shows no token.
+ * on, for the native image). Times are epoch seconds. The names are there
+ * only when there are both. toString shows no token, email or name.
  */
 class Session(
     val sub: String,
@@ -68,6 +80,8 @@ class Session(
     val refreshToken: String,
     val signedInAt: Long,
     val roleReadAt: Long,
+    val firstName: String? = null,
+    val lastName: String? = null,
 ) {
     /** 24 hours after sign-in, whatever happens in between. */
     fun hasEnded(now: Instant): Boolean = now.epochSecond >= signedInAt + OidcClient.SESSION_MAX_AGE.seconds
@@ -85,10 +99,20 @@ class Session(
         .put("rt", refreshToken)
         .put("signedInAt", signedInAt)
         .put("roleReadAt", roleReadAt)
+        .also { node ->
+            if (firstName != null && lastName != null) {
+                node.put("firstName", firstName).put("lastName", lastName)
+            }
+        }
+
+    /** The same session with no names; null when it has none. */
+    fun withoutNames(): Session? =
+        if (firstName == null && lastName == null) null else Session(sub, email, role, refreshToken, signedInAt, roleReadAt)
 
     override fun toString() = "Session(sub=$sub, role=${role.wire}, signedInAt=$signedInAt, roleReadAt=$roleReadAt)"
 
     companion object {
+        /** Null when a field it needs is missing or doesn't fit. The names may be missing: a cookie from before them has none. */
         fun from(node: ObjectNode?): Session? {
             node ?: return null
             val role = node.text("role")?.let(Role::fromWire) ?: return null
@@ -99,10 +123,15 @@ class Session(
                 node.text("rt")?.takeIf(ProviderClient::isToken) ?: return null,
                 node.seconds("signedInAt") ?: return null,
                 node.seconds("roleReadAt") ?: return null,
+                node.text("firstName"),
+                node.text("lastName"),
             )
         }
     }
 }
+
+/** A session cookie's value and the session it holds. */
+class SealedSession(val session: Session, val value: String)
 
 /** What the sign-in state cookie holds between start and callback. toString shows none of it. */
 class SignInState(val state: String, val nonce: String, val verifier: String, val startedAt: Long) {

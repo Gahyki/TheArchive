@@ -22,7 +22,8 @@ import java.util.Base64
  * browser to /#sign-in=unavailable and sign-out clears the cookies.
  *
  * - start: a new state, nonce and PKCE verifier, sealed in the sign-in state
- *   cookie for 10 minutes, then the provider's authorize endpoint (S256).
+ *   cookie for 10 minutes, then the provider's authorize endpoint (S256,
+ *   scope openid email profile).
  * - callback: the state cookie is cleared whatever happens. iss must be the
  *   issuer and state the sealed one; the code is swapped (with the verifier)
  *   and the ID token checked (IdToken); its claims make the account
@@ -68,7 +69,7 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
         response.addHeader(SET_COOKIE, oidc.clear(oidc.state))
         val session = session(oidc, request, clock.instant()) ?: return seeOther(response, FAILED)
         val value = try {
-            oidc.session.seal(session.toJson())
+            oidc.sealSession(session).value
         } catch (_: IllegalStateException) {
             log.warn("Sign-in failed: the session cookie would be too long.")
             return seeOther(response, FAILED)
@@ -135,7 +136,7 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
             log.warn("Sign-in refused the provider's claims: sub, email, a verified email or the role is missing or doesn't fit.")
             return null
         }
-        return Session(account.sub, account.email, account.role, tokens.refreshToken, now.epochSecond, now.epochSecond)
+        return Session(account.sub, account.email, account.role, tokens.refreshToken, now.epochSecond, now.epochSecond, account.firstName, account.lastName)
     }
 
     /** A refused code (used, expired, another client's) is the caller's; anything else is the provider's or the setup's, and logged. */
@@ -155,7 +156,7 @@ class SignInController(private val signIn: SignIn, private val clock: Clock) {
         const val SIGNED_IN = "/"
         const val FAILED = "/#sign-in=failed"
         const val UNAVAILABLE = "/#sign-in=unavailable"
-        const val SCOPE = "openid email"
+        const val SCOPE = "openid email profile"
 
         private const val SET_COOKIE = "Set-Cookie"
         private val random = SecureRandom()

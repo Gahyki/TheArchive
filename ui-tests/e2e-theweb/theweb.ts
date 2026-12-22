@@ -2,10 +2,18 @@
 // (TheWeb's ui-tests/app-host/appHost.ts and accounts.ts).
 import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { type APIRequestContext, type BrowserContext, expect, type Page } from "@playwright/test";
+import { type APIRequestContext, type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 import { OWNER_FILE, THEWEB_API, THEWEB_APP, THEWEB_FIXTURE } from "./sites.ts";
 
 export type Account = { email: string; password: string; totpURI: string };
+/** An account's first and last name, which TheWeb's Account tab shows as "First Last". */
+export type Names = { firstName: string; lastName: string };
+
+/** The names the premium accounts register with; neither is an email or a role label, which the specs match as exact text. */
+export const REGISTERED_NAMES: Names = { firstName: "Ada", lastName: "Lovelace" };
+
+/** "First Last", as TheWeb's Account tab shows an account's names. */
+export const fullName = ({ firstName, lastName }: Names) => `${firstName} ${lastName}`;
 
 const STEP_MS = 30_000;
 
@@ -83,12 +91,15 @@ async function make<Made>(path: string): Promise<Made> {
 /** A member, registered by the fixture with the code for the step before the current one. */
 export const newMember = () => make<Account>("/test-only/member");
 
-/** A premium account: the fixture's invite, registered here as the fixture registers its members. */
-export async function newPremium(request: APIRequestContext): Promise<Account> {
+/** A premium account with REGISTERED_NAMES: the fixture's invite, registered here as the fixture registers its members. */
+export async function newPremium(request: APIRequestContext): Promise<Account & Names> {
   const invite = await make<{ email: string; token: string }>("/test-only/premium-invite");
   const password = randomBytes(18).toString("base64url");
   const headers = { Origin: THEWEB_APP, "X-Forwarded-For": newAddress() };
-  const started = await request.post(`${THEWEB_API}/api/auth/register/start`, { headers, data: { token: invite.token } });
+  const started = await request.post(`${THEWEB_API}/api/auth/register/start`, {
+    headers,
+    data: { token: invite.token, ...REGISTERED_NAMES },
+  });
   expect(started.status(), "register/start").toBe(200);
   const { totpURI } = (await started.json()) as { totpURI: string };
   // Not in a step's last second, so the code meets the server in the step it was made for.
@@ -98,11 +109,11 @@ export async function newPremium(request: APIRequestContext): Promise<Account> {
   const step = Math.floor(Date.now() / STEP_MS) - 1;
   const finished = await request.post(`${THEWEB_API}/api/auth/register/finish`, {
     headers,
-    data: { token: invite.token, password, code: totpCode(totpURI, step) },
+    data: { token: invite.token, password, code: totpCode(totpURI, step), ...REGISTERED_NAMES },
   });
   expect(finished.status(), "register/finish").toBe(200);
   lastStep.set(keyOf(totpURI), step);
-  return { email: invite.email, password, totpURI };
+  return { email: invite.email, password, totpURI, ...REGISTERED_NAMES };
 }
 
 /** Password, then a TOTP code, in the Sign in dialog on TheWeb's /sign-in. */
@@ -136,6 +147,23 @@ export async function refreshAtTheWeb(refreshToken: string, clientSecret: string
   });
   const body = (await response.json()) as { error?: unknown };
   return { status: response.status, error: body.error };
+}
+
+/** TheWeb's landing at app.gahyki.com's "/", with its Account panel opened on its Account tab, as its app-host specs see it. */
+export async function openAccountAtTheWeb(page: Page): Promise<Locator> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${THEWEB_APP}/`);
+  const button = page.getByRole("button", { name: "Account", exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  return page.getByRole("region", { name: "Account" });
+}
+
+/** Saves the signed-in account's names at TheWeb, as its Settings tab sends them. */
+export async function setNamesAtTheWeb(page: Page, names: Names): Promise<void> {
+  const answer = await page.request.post(`${THEWEB_APP}/api/auth/account/name`, { headers: { Origin: THEWEB_APP }, data: names });
+  expect(answer.status(), "TheWeb's account/name").toBe(200);
+  expect(await answer.json()).toEqual(names);
 }
 
 /** TheWeb's own sign-out, as its page sends it: its session ends, and the tokens it gave the Archive with it. */

@@ -29,8 +29,8 @@ import { CreateUploadRequest, UploadGrantResponse } from "../../web/src/contract
 import { storeUrl, webUrl } from "../ports.ts";
 import { PDF, PNG, silentMp3 } from "./media.ts";
 
-export const owner: Account = { sub: "test:owner", email: "owner@example.com", role: "owner" };
-export const premium: Account = { sub: "test:premium", email: "premium@example.com", role: "premium" };
+export const owner: Account = { sub: "test:owner", email: "owner@example.com", role: "owner", firstName: null, lastName: null };
+export const premium: Account = { sub: "test:premium", email: "premium@example.com", role: "premium", firstName: null, lastName: null };
 
 export const publicRoot: Folder = {
   id: PUBLIC_ROOT_FOLDER_ID,

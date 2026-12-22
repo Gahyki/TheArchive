@@ -160,7 +160,7 @@ done
 shift_ports() {
   local files offset port
   cd "$WEB" || return 1
-  files=$(grep -rlIwE "3001|3002|3003|4174|4175|4176" playwright.config.ts vite.config.ts vite.sandbox.config.ts package.json ui-tests src backend/src/testServer backend/bin 2> /dev/null)
+  files=$(grep -rlIwE "3001|3002|3003|4174|4175|4176" playwright.config.ts vite.config.ts package.json ui-tests src backend/src/testServer backend/bin 2> /dev/null)
   [ -n "$files" ] || return 1
   offset=0
   for port in 3001 3002 3003 4174 4175 4176; do
@@ -237,8 +237,8 @@ build_archive() {
 }
 (build_archive) > "$LOGS/archive-build.log" 2>&1
 step archive-build $? || finish
-# As TheWeb's playwright.config.ts builds its app-host group: the sandbox, then the app host's build.
-(cd "$WEB" && backend/gradlew -p backend --no-daemon -q installTestServer && npm run -s build:sandbox && npx vite build --outDir build/ui-app-host) > "$LOGS/theweb-build.log" 2>&1
+# As TheWeb's playwright.config.ts builds its app-host group: the fixture, then the app host's build.
+(cd "$WEB" && backend/gradlew -p backend --no-daemon -q installTestServer && npx vite build --outDir build/ui-app-host) > "$LOGS/theweb-build.log" 2>&1
 step theweb-build $? || finish
 
 (

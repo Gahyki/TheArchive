@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
  * Who is calling, from the sealed session cookie the callback set. A role
  * read less than 5 minutes ago is taken as it is. Otherwise the role is read
  * again before answering: the refresh grant, then userinfo with the new
- * access token, which must name the same sub. A clear no (invalid_grant,
+ * access token, which must name the same sub, and whose names replace the
+ * cookie's (a name changed or removed there shows). A clear no (invalid_grant,
  * userinfo refused, another sub, claims accountFrom refuses, a member role)
  * ends the session at once; no answer, a timeout, a 5xx or a 429 gets one
  * more try (one for the whole read, refresh and userinfo together), all
@@ -47,7 +48,7 @@ class OidcResolver(
         }
         val session = Session.from(client.session.open(values.singleOrNull())) ?: return ended()
         val now = clock.instant()
-        val account = AccountRules.account(session.sub, session.email, session.role)
+        val account = AccountRules.account(session.sub, session.email, session.role, session.firstName, session.lastName)
         if (account == null || session.hasEnded(now)) {
             return ended()
         }
@@ -107,8 +108,12 @@ class OidcResolver(
             if (account == null || account.sub != session.sub || account.role == Role.MEMBER) {
                 return Outcome.Ended
             }
-            val renewed = Session(account.sub, account.email, account.role, tokens.refreshToken, session.signedInAt, clock.instant().epochSecond)
-            Outcome.Renewed(account, renewed, client.session.seal(renewed.toJson()))
+            val readAt = clock.instant().epochSecond
+            val renewed = client.sealSession(
+                Session(account.sub, account.email, account.role, tokens.refreshToken, session.signedInAt, readAt, account.firstName, account.lastName),
+            )
+            val held = renewed.session
+            Outcome.Renewed(account.copy(firstName = held.firstName, lastName = held.lastName), held, renewed.value)
         } catch (error: ProviderException) {
             if (!error.tokenRefused) {
                 log("A session ended because reading its role again failed: ${error.message}")

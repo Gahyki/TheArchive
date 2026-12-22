@@ -48,7 +48,11 @@ class OidcResolverTest {
         role: Role = Role.PREMIUM,
         refreshToken: String = "fake-refresh-token-0",
         sub: String = SUB,
-    ): String = client.session.seal(Session(sub, "premium@example.com", role, refreshToken, signedInAt.epochSecond, roleReadAt.epochSecond).toJson())
+        firstName: String? = null,
+        lastName: String? = null,
+    ): String = client.session.seal(
+        Session(sub, "premium@example.com", role, refreshToken, signedInAt.epochSecond, roleReadAt.epochSecond, firstName, lastName).toJson(),
+    )
 
     private fun Setup.resolve(vararg values: String, path: String = "/api/me", name: String = client.session.name): Resolution =
         resolver.resolve(
@@ -113,6 +117,35 @@ class OidcResolverTest {
     }
 
     @Test
+    fun `the names come from the cookie while the role is fresh, then from userinfo - a change shows, a removal shows, and names that don't fit never end the session`() {
+        withResolver { setup ->
+            val cookie = setup.cookie(firstName = "Robin", lastName = "Example")
+            val named = premium.copy(firstName = "Robin", lastName = "Example")
+            assertEquals(Resolution.SignedIn(named), setup.resolve(cookie))
+            assertEquals(Resolution.SignedIn(premium), setup.resolve(setup.cookie(firstName = "Robin")))
+            assertEquals(Resolution.SignedIn(premium), setup.resolve(setup.cookie(firstName = "Robin", lastName = " ")))
+
+            val reads = listOf(
+                mapOf("given_name" to "Rob", "family_name" to "Example") to premium.copy(firstName = "Rob", lastName = "Example"),
+                emptyMap<String, Any?>() to premium,
+                mapOf("given_name" to 7, "family_name" to "Example") to premium,
+                mapOf("given_name" to "Rob", "family_name" to "x".repeat(101)) to premium,
+            )
+            for ((names, expected) in reads) {
+                setup.provider.reset()
+                setup.provider.userinfo += names
+                clock.now = clock.now.plus(Duration.ofMinutes(5))
+                val resolution = assertIs<Resolution.SignedIn>(setup.resolve(setup.cookie(roleReadAt = NOW, firstName = "Robin", lastName = "Example")), "$names")
+                assertEquals(expected, resolution.account, "$names")
+                val renewed = setup.session(resolution)
+                assertEquals(expected.firstName to expected.lastName, renewed.firstName to renewed.lastName, "$names")
+                assertEquals(Resolution.SignedIn(expected), setup.resolve(resolution.cookies.single().substringAfter('=').substringBefore(';')), "$names")
+            }
+            assertEquals(emptyList(), logs.toList())
+        }
+    }
+
+    @Test
     fun `a clear no ends the session at once, clears its cookie and logs nothing - invalid_grant, another sub, a member, claims that don't fit`() {
         val cases: List<Pair<String, (FakeProvider) -> Unit>> = listOf(
             "invalid_grant" to { p -> p.on(TOKEN) { exchange, _ -> answer(exchange, 400, mapOf("error" to "invalid_grant")) } },
@@ -169,13 +202,26 @@ class OidcResolverTest {
     }
 
     @Test
-    fun `a read whose claims would make the cookie too long ends the session, and says why`() {
+    fun `a read whose claims would make the cookie too long ends the session, and says why - names that would are dropped, never the session`() {
         withResolver { setup ->
             setup.provider.userinfo += ("email" to "a".repeat(3000) + "@example.com")
             clock.now = NOW.plus(Duration.ofMinutes(5))
             setup.assertEnded(setup.resolve(setup.cookie()))
             assertEquals(listOf(1, 1), listOf(setup.provider.count(TOKEN), setup.provider.count(USERINFO)))
             assertEquals(listOf("A session ended because its cookie would be too long."), logs.toList())
+        }
+        logs.clear()
+        // An email that fits alone, but not with the longest names.
+        val name = "\u540d".repeat(AccountRules.NAME_MAX_LENGTH)
+        val email = "a".repeat(2388) + "@example.com"
+        withResolver { setup ->
+            setup.provider.userinfo += mapOf("email" to email, "given_name" to name, "family_name" to name)
+            clock.now = NOW.plus(Duration.ofMinutes(5))
+            val resolution = assertIs<Resolution.SignedIn>(setup.resolve(setup.cookie(firstName = "Robin", lastName = "Example")))
+            assertEquals(premium.copy(email = email), resolution.account)
+            val renewed = setup.session(resolution)
+            assertEquals(listOf(email, null, null), listOf(renewed.email, renewed.firstName, renewed.lastName))
+            assertEquals(emptyList(), logs.toList())
         }
     }
 
@@ -398,10 +444,10 @@ class OidcResolverTest {
         withResolver { setup ->
             setup.provider.on(TOKEN) { exchange, _ -> answer(exchange, 503, mapOf("error" to "temporarily_unavailable", "error_description" to "fake-refresh-token-0 fake-access-token")) }
             clock.now = NOW.plus(Duration.ofMinutes(5))
-            val cookie = setup.cookie()
+            val cookie = setup.cookie(firstName = "Quillon", lastName = "Marrowby")
             setup.assertEnded(setup.resolve(cookie))
             assertTrue(logs.isNotEmpty())
-            for (secret in listOf(cookie, "fake-refresh-token", "fake-access-token", SUB, "premium@example.com", OidcFixtures.CLIENT_SECRET)) {
+            for (secret in listOf(cookie, "fake-refresh-token", "fake-access-token", SUB, "premium@example.com", OidcFixtures.CLIENT_SECRET, "Quillon", "Marrowby")) {
                 assertTrue(logs.none { it.contains(secret) }, logs.toString())
             }
         }

@@ -47,7 +47,8 @@ class AccountRoutesHttpTest : ApiHttpTest() {
         assertEquals(200, owner.status)
         val account = owner.json().path("account")
         assertEquals(listOf("test:owner", "owner@example.com", "owner"), listOf("sub", "email", "role").map { account.path(it).asString() })
-        assertEquals(3, account.size())
+        assertEquals(listOf(true, true), listOf("firstName", "lastName").map { account.path(it).isNull })
+        assertEquals(5, account.size())
         assertEquals(200, http.get("/api/me", TestAccounts.headers(TestAccounts.PREMIUM)).status)
     }
 
