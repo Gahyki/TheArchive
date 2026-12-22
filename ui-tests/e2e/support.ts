@@ -84,11 +84,21 @@ async function responseText(response: Response): Promise<string> {
 export function watchAnswers(context: BrowserContext): () => Promise<void> {
   expect(leakNeedles().length, "ARCHIVE_STORE_DATA_DIR must name the e2e store's data dir").toBeGreaterThan(0);
   const answers: Promise<void>[] = [];
-  context.on("response", (response) => {
+  const onResponse = (response: Response) => {
     answers.push(responseText(response).then((text) => expectNoLeak(text, `${response.request().method()} ${response.url()}`)));
-  });
+  };
+  context.on("response", onResponse);
+  // Answers that come while these are read are read too; then it stops, so none is still being read when the context closes.
   return async () => {
-    await Promise.all(answers);
+    try {
+      for (let read = 0; read < answers.length; ) {
+        const upTo = answers.length;
+        await Promise.all(answers.slice(read, upTo));
+        read = upTo;
+      }
+    } finally {
+      context.off("response", onResponse);
+    }
   };
 }
 
