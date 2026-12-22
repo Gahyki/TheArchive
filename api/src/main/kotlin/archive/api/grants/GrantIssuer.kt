@@ -1,5 +1,8 @@
 package archive.api.grants
 
+import archive.api.auth.AccountResolvers
+import archive.api.config.ApiConfig
+import archive.api.config.EnvValues
 import archive.api.config.Settings
 import archive.api.contract.AcceptedMime
 import archive.api.contract.ErrorCode
@@ -14,6 +17,8 @@ import archive.grant.GrantKeys
 import archive.grant.Grants
 import archive.grant.UploadGrant
 import archive.grant.ViewGrant
+import org.slf4j.LoggerFactory
+import org.slf4j.event.Level
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
@@ -53,7 +58,10 @@ fun interface GrantIssuer {
     fun issue(request: GrantRequest): IssuedGrant
 }
 
-/** Without a key the api still starts (browsing needs no grants) and answers 503 for every grant. */
+/**
+ * Without a key, or off loopback without a public store URL, the api still starts (browsing needs no grants)
+ * and answers 503 for every grant.
+ */
 object GrantsNotSetUp : GrantIssuer {
     override fun issue(request: GrantRequest): IssuedGrant =
         throw ApiException(503, ErrorCode.NOT_IMPLEMENTED, "Grants are not set up on this server.")
@@ -91,15 +99,46 @@ class Ed25519GrantIssuer(
 }
 
 object GrantIssuers {
-    /** A key that is set but unusable stops the api at start-up; the message names the variable, never the key. */
-    fun fromEnv(settings: Settings, clock: Clock): GrantIssuer {
+    private val logger = LoggerFactory.getLogger(GrantIssuers::class.java)
+
+    /**
+     * A key that is set but unusable stops the api at start-up; the message names the variable, never the key.
+     * Off loopback, a grant answer sends the browser to ARCHIVE_STORE_URL, so grants also need the store's URLs
+     * to be https origins with a public host name: otherwise they stay off, and one ERROR line names the settings.
+     */
+    fun fromEnv(
+        settings: Settings,
+        clock: Clock,
+        config: ApiConfig,
+        log: (Level, String) -> Unit = { level, line -> logger.atLevel(level).log(line) },
+    ): GrantIssuer {
         val pem = Grants.pemFromEnv(settings.get(Grants.PRIVATE_KEY_ENV)) ?: return GrantsNotSetUp
-        return Ed25519GrantIssuer(GrantKeys.privateKey(pem), clock)
+        val key = GrantKeys.privateKey(pem)
+        val unsafe = if (AccountResolvers.isLoopbackBind(config.host)) emptyList() else notPublicStoreUrls(config)
+        if (unsafe.isNotEmpty()) {
+            val what = if (unsafe.size == 1) "isn't an https origin" else "aren't https origins"
+            log(
+                Level.ERROR,
+                "Grants are off: ${Grants.PRIVATE_KEY_ENV} is set and HOST isn't loopback, but ${unsafe.joinToString(" and ")} $what " +
+                    "with a public host name, like https://store.example.com. Unset, ARCHIVE_STORE_URL is a store on this machine.",
+            )
+            return GrantsNotSetUp
+        }
+        log(Level.INFO, "Grants are on.")
+        return Ed25519GrantIssuer(key, clock)
     }
+
+    private fun notPublicStoreUrls(config: ApiConfig): List<String> = listOfNotNull(
+        "ARCHIVE_STORE_URL".takeUnless { EnvValues.isPublicHttpsOrigin(config.storeUrl) },
+        "ARCHIVE_STORE_INTERNAL_URL".takeIf {
+            config.storeInternalUrl != config.storeUrl && !EnvValues.isPublicHttpsOrigin(config.storeInternalUrl)
+        },
+    )
 }
 
 @Configuration(proxyBeanMethods = false)
 class GrantsConfig {
     @Bean
-    fun grantIssuer(environment: Environment, clock: Clock): GrantIssuer = GrantIssuers.fromEnv({ environment.getProperty(it) }, clock)
+    fun grantIssuer(environment: Environment, config: ApiConfig, clock: Clock): GrantIssuer =
+        GrantIssuers.fromEnv({ environment.getProperty(it) }, clock, config)
 }
