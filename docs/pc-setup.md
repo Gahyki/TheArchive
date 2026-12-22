@@ -101,6 +101,12 @@ the public key, refuses to start with the private key in its env, and answers
    when it fails, and only after the data dir's disk is there (if the disk
    comes later the store answers 503 until it does). Its log may name the
    data dir and ffmpeg's messages; it stays on that machine.
+5. Keep the machine's clock synced with the system's time service. The store
+   allows 60 s between its clock and the api's when it checks a grant
+   (`Grants.CLOCK_TOLERANCE_SECONDS`). A clock more than a minute behind
+   refuses every grant. One ahead ends every grant early, by how far it is
+   ahead less that minute: about 3 minutes ahead, complete and delete
+   grants, which live 2 minutes, are refused at once.
 
 While the machine is off the store is away, and the status says
 the machine is off, which is true.
@@ -118,14 +124,32 @@ Not verified. What the tunnel must do:
   store stays on 127.0.0.1), and no router port forward or firewall rule is
   needed. The tunnel's credentials are a secret: readable only by its own
   account, never in the repo.
+- Its client starts at boot and restarts when it fails, like the store.
+- Every method the store answers passes: GET, HEAD, POST, PATCH, DELETE, and
+  OPTIONS for the browsers' CORS preflights.
+- Request headers pass as sent: `Authorization`, `Content-Type`
+  (`application/offset+octet-stream` on a chunk), `Content-Length`,
+  `Upload-Offset`, `Range`, `Origin`, and the preflight's
+  `Access-Control-Request-Method` and `Access-Control-Request-Headers`. A
+  chunk keeps its `Content-Length`: the store refuses one sent without it
+  (re-chunked) with 400.
+- The store's answer headers pass as sent: `Upload-Offset`,
+  `Upload-Length`, `Content-Length`, `Content-Range`, `Accept-Ranges`, the
+  CORS headers and its security headers.
 - Request bodies of at least 8 MiB: the web sends uploads in 8 MiB chunks
   (the store takes up to 64 MiB).
 - Slow answers: `complete` reads the whole file before it answers, and the
   api waits 30 s before it says the upload took too long and is kept. A
   tunnel that gives up on a slow answer sooner cuts that short. How long a
   5 GB video takes there is not measured.
-- Range requests (video seeking) pass through, and nothing is cached: the
-  store answers `Cache-Control: no-store`.
+- Range requests (video seeking) pass through, nothing is cached and nothing
+  is compressed: the store answers `Cache-Control: no-store`, and ranges and
+  lengths count the bytes it sends.
+- No login page, bot check or challenge in front of the store: browsers
+  call it from the web's pages, and the api calls it from Vercel, and
+  neither can answer one.
+- Neither the tunnel nor its provider logs or keeps request URLs or query
+  strings: a view grant can ride in `?grant=` and lives 30 minutes.
 - With the machine off, the tunnel answers with its own error page. It has no
   `ApiError` body, so the api counts it as off, never as the store's refusal
   (tested with a fake store).
@@ -439,6 +463,13 @@ don't go live until you Promote one or undo the rollback
   The private half goes to Vercel's env only (Production, with
   `ARCHIVE_STORE_URL`; section 4, Later); the public half to the store's env. Don't run `scripts/grant-keys.sh --write` on the store's machine: it
   writes the private key into that copy's `.env`.
+- The script prints each key as `NAME="..."`, for `.env`. Paste only what
+  is between the double quotes into Vercel's Value field. A key with the
+  quotes stops the api at start with `ARCHIVE_GRANT_PRIVATE_KEY is not a PEM
+  private key` (the store: `ARCHIVE_GRANT_PUBLIC_KEY is not a PEM public
+  key`). Not verified: that the Value field keeps quotes as typed, what
+  Vercel does with them when a whole `.env` is pasted into the Key field,
+  and whether the store's service manager drops them from its env file.
 - To rotate: the new public key in the store's env and restart the store,
   then the new private key on Vercel. Grants in flight are refused once; the
   web asks for new ones (at most twice), and uploads resume.

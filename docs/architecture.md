@@ -1212,6 +1212,9 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 - The status cache moves to a shared KV behind its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
-  tunnel. Its `.env` there holds the data dir and the public key only.
+  tunnel. Its env file there holds `HOST` and `ARCHIVE_STORE_PORT`, the data
+  dir, the public key, `ARCHIVE_WEB_ORIGINS` and the quota, and, if wanted,
+  the per-file cap and `FFMPEG_PATH`; never the private key, `DATABASE_URL`
+  or `ARCHIVE_DEV_ACCOUNT` (pc-setup.md, section 2).
   ffmpeg installed there makes playable copies. The steps, with placeholders
   for every machine detail: [pc-setup.md](pc-setup.md).
