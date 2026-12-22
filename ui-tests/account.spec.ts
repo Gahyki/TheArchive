@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import type { Account } from "../web/src/contract/accounts.ts";
 import { accountButton, accountPanel, whoIn } from "./accountPanel.ts";
 import { expect, test } from "./fixtures.ts";
@@ -11,11 +11,22 @@ const SIGNING_OUT = "Signing out…";
 const SIGNED_OUT_NOTE = "You signed out of Archive. You may still be signed in at app.gahyki.com.";
 /** What the page's live region says when a Sign out the panel doesn't show fails. */
 const UNSEEN_FAILED = `Sign out didn't work. ${FAILED}`;
+const BACK = "Back to app.gahyki.com";
+const APP_GAHYKI_URL = "https://app.gahyki.com/";
 const named: Account = { ...premium, firstName: "Robin", lastName: "Example" };
 
 const signOutButton = (page: Page) => accountPanel(page).getByRole("button", { name: "Sign out" });
 /** The page's one polite live region, outside the header. */
 const liveRegion = (page: Page) => page.locator('[aria-live="polite"]');
+const backLink = (page: Page) => accountPanel(page).getByRole("link", { name: BACK });
+/** Answers app.gahyki.com's landing, in any of `context`'s tabs, with a page of that title. */
+const stubAppGahyki = (context: BrowserContext) =>
+  context.route(APP_GAHYKI_URL, (route) => route.fulfill({ contentType: "text/html", body: "<title>app.gahyki.com</title>" }));
+/** `page` is on app.gahyki.com's landing, as `stubAppGahyki` answers it. */
+async function expectAtAppGahyki(page: Page) {
+  await expect(page).toHaveURL(APP_GAHYKI_URL);
+  await expect(page).toHaveTitle("app.gahyki.com");
+}
 
 async function openPanel(page: Page, archive: MockArchive, account: Account = owner): Promise<Locator> {
   archive.account = account;
@@ -46,7 +57,7 @@ test("the Account button opens the account panel on a click and closes it on the
   await expect(panel).toBeHidden();
 });
 
-test("by keyboard: Skip to files, then the Account button; Enter and Space open and close the panel, Tab goes into it to Sign out, and Tab out of it closes it", async ({
+test("by keyboard: Skip to files, then the Account button; Enter and Space open and close the panel, Tab goes into it to Back to app.gahyki.com, then Sign out, and Tab out of it closes it", async ({
   page,
   archive,
   isMobile,
@@ -71,10 +82,15 @@ test("by keyboard: Skip to files, then the Account button; Enter and Space open 
   await expect(panel).toBeHidden();
   await page.keyboard.press("Space");
   await page.keyboard.press("Tab");
+  await expect(backLink(page)).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(signOutButton(page)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(backLink(page)).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(button).toBeFocused();
   await expect(panel).toBeVisible();
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(panel).toBeHidden();
@@ -197,6 +213,192 @@ test("a failed Sign out's error takes the Signing out… line's place, and Sign 
   expect(archive.count("api POST /api/auth/sign-out")).toBe(2);
 });
 
+test("Back to app.gahyki.com sits after the account lines and before Sign out, in the panel and on screen, and takes this tab to app.gahyki.com's landing", async ({
+  page,
+  context,
+  archive,
+  isMobile,
+}) => {
+  await stubAppGahyki(context);
+  const panel = await openPanel(page, archive, named);
+  await expect(panel.locator("p, a, button").filter({ hasText: /\S/ })).toHaveText(["Robin Example", named.email, "Premium", BACK, "Sign out"]);
+  const link = backLink(page);
+  await expect(link).toHaveText(BACK);
+  await expect(link).toHaveAttribute("href", APP_GAHYKI_URL);
+  await expect(link).not.toHaveAttribute("target");
+  const [role, box, signOut] = [await boxOf(panel.getByText("Premium", { exact: true })), await boxOf(link), await boxOf(signOutButton(page))];
+  expect(box.y, "drawn under the role").toBeGreaterThanOrEqual(role.y + role.height);
+  expect(signOut.y, "drawn over Sign out").toBeGreaterThanOrEqual(box.y + box.height);
+  expect(box.height, "its target's height").toBeGreaterThanOrEqual(isMobile ? 40 : 24);
+  await (isMobile ? link.tap() : link.click());
+  await expectAtAppGahyki(page);
+  expect(context.pages()).toHaveLength(1);
+});
+
+/** What makes a control look like the panel's buttons: its outline and corners, its padding, its letters, its colors and its focus ring. */
+const BUTTON_LOOK = [
+  "border-width",
+  "border-style",
+  "border-color",
+  "border-radius",
+  "padding",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "letter-spacing",
+  "text-transform",
+  "text-decoration-line",
+  "color",
+  "background-color",
+  "opacity",
+  "box-shadow",
+];
+
+/** The lines the text of `part` is drawn on, each by its left and right edges. */
+const textLinesOf = (part: Locator) =>
+  part.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return [...range.getClientRects()].map(({ left, right }) => ({ left, right }));
+  });
+
+/** How `part` looks once its transitions are over. */
+const lookOf = (part: Locator) =>
+  part.evaluate(async (node, names) => {
+    await Promise.all(node.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
+    const style = getComputedStyle(node);
+    return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name)]));
+  }, BUTTON_LOOK);
+
+/** How much wider `part` is than the one line of its text. */
+async function roomAround(part: Locator): Promise<number> {
+  const [line] = await textLinesOf(part);
+  if (!line) {
+    throw new Error(`${part} has no text`);
+  }
+  return (await boxOf(part)).width - (line.right - line.left);
+}
+
+test("Back to app.gahyki.com looks like Sign out: the same rounded outline, letters and colors, on hover and with the keyboard's focus too, on one line, as tall, at the same left edge, on a desktop with as much room around its label, and on a phone as wide", async ({
+  page,
+  archive,
+  isMobile,
+}) => {
+  await openPanel(page, archive, named);
+  const [link, signOut] = [backLink(page), signOutButton(page)];
+  const look = await lookOf(signOut);
+  expect(look["border-style"], "Sign out's outline").toBe("solid");
+  expect(Number.parseFloat(look["border-radius"] ?? ""), "Sign out's corners").toBeGreaterThan(0);
+  expect(await lookOf(link)).toEqual(look);
+  expect(await textLinesOf(link), "on one line, as Sign out").toHaveLength(1);
+  const [linkBox, signOutBox] = [await boxOf(link), await boxOf(signOut)];
+  expect(linkBox.height).toBe(signOutBox.height);
+  expect(linkBox.x).toBe(signOutBox.x);
+  if (isMobile) {
+    expect(linkBox.width).toBe(signOutBox.width);
+  } else {
+    expect(Math.abs((await roomAround(link)) - (await roomAround(signOut))), "as much room around its label").toBeLessThanOrEqual(1);
+  }
+
+  await signOut.hover();
+  const hovered = await lookOf(signOut);
+  if (!isMobile) {
+    expect(hovered, "Sign out on hover").not.toEqual(look);
+  }
+  await link.hover();
+  expect(await lookOf(link), "on hover").toEqual(hovered);
+  await page.mouse.move(0, 0);
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  const focused = await lookOf(link);
+  expect(focused["box-shadow"], "a focus ring").not.toBe(look["box-shadow"]);
+  await page.keyboard.press("Tab");
+  await expect(signOut).toBeFocused();
+  expect(focused, "with the keyboard's focus").toEqual(await lookOf(signOut));
+});
+
+test("Back to app.gahyki.com is in the open account panel only: not on the signed-out, refused or didn't-load pages, not with the panel closed, and gone after Sign out", async ({
+  page,
+  archive,
+}) => {
+  // By its label or by where it goes.
+  const anywhere = page.getByText(BACK).or(page.locator('a[href^="https://app.gahyki.com"]'));
+  archive.account = "signed-out";
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await expect(anywhere).toHaveCount(0);
+
+  archive.account = "member";
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Archive is for premium accounts" })).toBeVisible();
+  await expect(anywhere).toHaveCount(0);
+
+  archive.account = owner;
+  archive.fail("GET", /^\/api\/me$/, 500, "internal", "Down.");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Archive didn't load" })).toBeVisible();
+  await expect(anywhere).toHaveCount(0);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Public" })).toBeVisible();
+  await expect(anywhere).toHaveCount(1);
+  await expect(anywhere).toBeHidden();
+  await accountButton(page).click();
+  await expect(page.getByRole("link", { name: BACK })).toHaveCount(1);
+  await expect(backLink(page)).toBeVisible();
+  await signOutButton(page).click();
+  await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeFocused();
+  await expect(anywhere).toHaveCount(0);
+});
+
+test("while Sign out is out, Back to app.gahyki.com does nothing, dimmed as it is: leaving then would cut the sign-out off before its answer clears the session", async ({
+  page,
+  context,
+  archive,
+  isMobile,
+}) => {
+  await stubAppGahyki(context);
+  const panel = await openPanel(page, archive, named);
+  const here = page.url();
+  const link = backLink(page);
+  await expect(link).toHaveAttribute("aria-disabled", "false");
+  const release = archive.gate("POST", SIGN_OUT);
+  await signOutButton(page).click();
+  await expect(panel.getByRole("status")).toHaveText(SIGNING_OUT);
+  await expect(link).toHaveAttribute("aria-disabled", "true");
+  await expect(link).toHaveCSS("opacity", "0.4");
+  // Past Playwright's wait for an enabled control, as a person's click is.
+  await (isMobile ? link.tap({ force: true }) : link.click({ force: true }));
+  await expect(link, "still here").toBeFocused();
+  await page.keyboard.press("Enter");
+  release();
+  await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeFocused();
+  expect(page.url()).toBe(here);
+  expect(archive.count("api POST /api/auth/sign-out")).toBe(1);
+});
+
+test("after a failed Sign out, Back to app.gahyki.com works again: no longer dimmed, it takes this tab to app.gahyki.com", async ({
+  page,
+  context,
+  archive,
+  isMobile,
+}) => {
+  await stubAppGahyki(context);
+  archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
+  const panel = await openPanel(page, archive, named);
+  const link = backLink(page);
+  const release = archive.gate("POST", SIGN_OUT);
+  await signOutButton(page).click();
+  await expect(link).toHaveAttribute("aria-disabled", "true");
+  release();
+  await expect(panel.getByRole("alert")).toHaveText(FAILED);
+  await expect(link).toHaveAttribute("aria-disabled", "false");
+  await expect(link).toHaveCSS("opacity", "1");
+  await (isMobile ? link.tap() : link.click());
+  await expectAtAppGahyki(page);
+});
+
 test("a failed Sign out says why in the open panel, which Sign out then reads too; one at a time; and Sign out again works", async ({
   page,
   archive,
@@ -313,7 +515,7 @@ const textSpanOf = (part: Locator) =>
 
 // 280: narrower than 18rem and its margins, as on a desktop zoomed to 500%.
 for (const width of [280, 320, 412]) {
-  test(`phones ${width} px wide: the Account button on the title's line and the status under it; the panel fits the screen with the longest names, a long email, Signing out… and a failed Sign out, and nothing scrolls sideways`, async ({
+  test(`phones ${width} px wide: the Account button on the title's line and the status under it; the panel fits the screen with the longest names, a long email, Signing out… and a failed Sign out, each line of Back to app.gahyki.com inside its padding and centered, and nothing scrolls sideways`, async ({
     page,
     archive,
     isMobile,
@@ -344,10 +546,25 @@ for (const width of [280, 320, 412]) {
     expect(box.x + box.width).toBeLessThanOrEqual(width - 16);
     expect(pending.left, "Signing out… inside the panel").toBeGreaterThanOrEqual(box.x);
     expect(pending.right, "Signing out… inside the panel").toBeLessThanOrEqual(box.x + box.width);
-    for (const part of [...(await panel.locator("p").filter({ hasText: /\S/ }).all()), signOutButton(page)]) {
+    for (const part of [...(await panel.locator("p").filter({ hasText: /\S/ }).all()), backLink(page), signOutButton(page)]) {
       const span = await textSpanOf(part);
       expect(span.left, `${part} inside the panel`).toBeGreaterThanOrEqual(box.x);
       expect(span.right, `${part} inside the panel`).toBeLessThanOrEqual(box.x + box.width);
+    }
+    const link = await boxOf(backLink(page));
+    expect(link.x + link.width, "Back to app.gahyki.com wraps short of the panel's padding").toBeLessThanOrEqual(box.x + box.width - 16);
+    const inside = await backLink(page).evaluate((node) => {
+      const style = getComputedStyle(node);
+      const { left, right } = node.getBoundingClientRect();
+      return {
+        left: left + Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft),
+        right: right - Number.parseFloat(style.borderRightWidth) - Number.parseFloat(style.paddingRight),
+      };
+    });
+    for (const line of await textLinesOf(backLink(page))) {
+      expect(line.left, "each of its lines inside its padding").toBeGreaterThanOrEqual(inside.left - 1);
+      expect(line.right, "each of its lines inside its padding").toBeLessThanOrEqual(inside.right + 1);
+      expect(Math.abs((line.left + line.right) / 2 - (link.x + link.width / 2)), "each of its lines centered").toBeLessThanOrEqual(1);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
@@ -418,7 +635,7 @@ const systemColor = (page: Page, keyword: "ButtonText" | "Canvas" | "GrayText") 
     return color;
   }, keyword);
 
-test("under forced colors the Account button and its panel are on Canvas, the person in ButtonText, both controls keep a focus outline, and Sign out on its way is GrayText at full strength, not dimmed", async ({
+test("under forced colors the Account button and its panel are on Canvas, the person in ButtonText, every control keeps a focus outline, and Sign out on its way, and Back to app.gahyki.com meanwhile, are GrayText at full strength, not dimmed", async ({
   page,
   archive,
 }) => {
@@ -437,27 +654,32 @@ test("under forced colors the Account button and its panel are on Canvas, the pe
   for (const stroke of [button.locator("circle"), button.locator("path")]) {
     await expect(stroke).toHaveCSS("stroke", buttonText);
   }
-  await expect(signOut).toHaveCSS("opacity", "1");
-  await expect(signOut).toHaveCSS("color", gray);
-  await expect(signOut).toHaveCSS("border-top-color", gray);
+  const waiting = [signOut, backLink(page)];
+  for (const control of waiting) {
+    await expect(control).toHaveCSS("opacity", "1");
+    await expect(control).toHaveCSS("color", gray);
+    await expect(control).toHaveCSS("border-top-color", gray);
+  }
   release();
   await expect(panel.getByRole("alert")).toHaveText(FAILED);
-  await expect(signOut).toHaveAttribute("aria-disabled", "false");
-  await expect(signOut).not.toHaveCSS("color", gray);
-  for (const control of [signOut, button]) {
+  for (const control of waiting) {
+    await expect(control).toHaveAttribute("aria-disabled", "false");
+    await expect(control).not.toHaveCSS("color", gray);
+  }
+  for (const control of [signOut, backLink(page), button]) {
     await control.focus();
     await expect(control).toHaveCSS("outline-style", "solid");
   }
 });
 
-test("on a desktop the panel opens under the button, at its right edge", async ({ page, archive, isMobile }) => {
+test("on a desktop the panel is 288 px wide, as on a wide phone, and opens under the button, at its right edge", async ({ page, archive, isMobile }) => {
   test.skip(isMobile, "desktop only");
   const panel = await openPanel(page, archive);
   const button = await boxOf(accountButton(page));
   const box = await boxOf(panel);
   expect(button.width).toBe(36);
   expect((await boxOf(accountButton(page).locator("svg"))).width).toBe(18);
-  expect(box.width).toBe(256);
+  expect(box.width).toBe(288);
   expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
   expect(box.x + box.width).toBe(button.x + button.width);
   // The button and its person change size at the same width: Tailwind's sm, 640 px.
@@ -483,6 +705,8 @@ test("the panel stays above the page's own layers: where the Uploads panel lies 
   const uploads = page.getByRole("region", { name: "Uploads" });
   await expect(uploads.getByRole("alert")).toBeVisible();
   await accountButton(page).click();
+  // On a phone this short, Sign out is below the panel's fold.
+  await signOutButton(page).scrollIntoViewIfNeeded();
   const under = await boxOf(uploads);
   const button = await boxOf(signOutButton(page));
   const x = button.x + button.width / 2;

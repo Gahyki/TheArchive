@@ -7,6 +7,8 @@ import { busyButtonClass, focusRingClass } from "./ui.js";
 
 /** app.gahyki.com's status line while its Sign out is out. */
 const SIGNING_OUT = "Signing out…";
+/** app.gahyki.com's landing, where Back to app.gahyki.com goes. */
+const APP_GAHYKI_URL = "https://app.gahyki.com/";
 
 /** A person, head over shoulders, in the glyphs' thin strokes; larger on phones, as its button is. */
 function PersonGlyph() {
@@ -22,12 +24,14 @@ function PersonGlyph() {
 
 /**
  * The header's Account button and the panel it shows under it, with what app.gahyki.com's Account tab shows: the name
- * when the account has both, the email, the role, then Sign out, which reads the email. Under them, as on
- * app.gahyki.com, a status line says "Signing out…" while Sign out is out; the answer clears it, and a failed one's
- * error takes its place. Escape, a click or tap outside, or focus moving to another control closes the panel. A
- * failed Sign out opens it, so the error shows, when focus is on the button, in the panel or nowhere. Elsewhere the
- * panel could cover the focused control, and behind a phone's details the header is inert, so then the page's live
- * region says that Sign out didn't work, and why, and the panel shows it once opened.
+ * when the account has both, the email, the role, then Sign out, which reads the email; above Sign out, a link back to
+ * app.gahyki.com, in the same tab, that looks like it and does nothing while it is out, since leaving then would cut
+ * the sign-out off before its answer clears the session. Under them, as on app.gahyki.com, a status line says
+ * "Signing out…" while Sign out is out; the answer clears it, and a failed one's error takes its place. Escape, a
+ * click or tap outside, or focus moving to another control closes the panel. A failed Sign out opens it, so the error
+ * shows, when focus is on the button, in the panel or nowhere. Elsewhere the panel could cover the focused control,
+ * and behind a phone's details the header is inert, so then the page's live region says that Sign out didn't work,
+ * and why, and the panel shows it once opened.
  */
 export function AccountPanel({ account, signOut }: { account: Account; signOut: SignOut }) {
   const announce = useAnnounce();
@@ -102,6 +106,9 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
   }, [open]);
 
   const name = accountName(account);
+  // Sign out's look, which the link back shares, dimmed while Sign out is out; a label too long for one line stays
+  // centered.
+  const control = `${busyButtonClass} w-full text-center sm:w-auto sm:self-start`;
   const value = "font-light normal-case tracking-normal text-white wrap-anywhere text-base sm:text-sm";
   return (
     <div ref={rootRef} className="relative">
@@ -124,7 +131,7 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
         aria-label="Account"
         hidden={!open}
         // As tall as the window leaves under the button, scrolling past that, as in a desktop zoomed to 400%.
-        className="absolute top-full right-0 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(18rem,calc(100vw-2rem))] scroll-py-4 overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-neutral-950/95 p-4 backdrop-blur-sm forced-colors:bg-[Canvas] sm:w-64"
+        className="absolute top-full right-0 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(18rem,calc(100vw-2rem))] scroll-py-4 overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-neutral-950/95 p-4 backdrop-blur-sm forced-colors:bg-[Canvas]"
       >
         <div className="flex flex-col gap-4 sm:gap-3">
           <div className="flex flex-col gap-2 text-xs uppercase tracking-[0.25em] text-white/55 sm:gap-1 sm:text-[11px] sm:tracking-[0.2em]">
@@ -134,6 +141,18 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
             </p>
             <p>{ROLE_LABELS[account.role]}</p>
           </div>
+          <a
+            href={APP_GAHYKI_URL}
+            aria-disabled={signOut.pending}
+            onClick={(event) => {
+              if (signOut.pending) {
+                event.preventDefault();
+              }
+            }}
+            className={control}
+          >
+            Back to app.gahyki.com
+          </a>
           <button
             type="button"
             aria-disabled={signOut.pending}
@@ -143,7 +162,7 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
                 signOut.signOut();
               }
             }}
-            className={`${busyButtonClass} w-full sm:w-auto sm:self-start`}
+            className={control}
           >
             Sign out
           </button>

@@ -77,6 +77,9 @@ const e2eServers = [
 ];
 
 const desktop = devices["Desktop Chrome"];
+// The mocked runs' browser resolves only 127.0.0.1 and takes no proxy from the environment, so a link followed there
+// reaches a route or nothing, never a real site.
+const offline = { launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "--proxy-server=direct://"] } };
 // On GitHub's runners the PDF spec runs in full Chromium (its new headless mode), whose PDF viewer the
 // headless shell lacks; full Chromium doesn't start on every machine, so elsewhere it runs in the shell.
 const fullChromium = process.env.GITHUB_ACTIONS === "true" ? { channel: "chromium" } : {};
@@ -93,8 +96,8 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "desktop", testIgnore: ["e2e/**", "e2e-theweb/**"], use: { ...desktop } },
-    { name: "phone", testIgnore: ["e2e/**", "e2e-theweb/**"], use: { ...devices["Pixel 7"] } },
+    { name: "desktop", testIgnore: ["e2e/**", "e2e-theweb/**"], use: { ...desktop, ...offline } },
+    { name: "phone", testIgnore: ["e2e/**", "e2e-theweb/**"], use: { ...devices["Pixel 7"], ...offline } },
     // The real web, api, store and Postgres together, no mocks.
     { name: "e2e", testMatch: "e2e/**/*.spec.ts", testIgnore: ["e2e/status.spec.ts", "e2e/pdf.spec.ts"], use: { ...desktop } },
     { name: "e2e-pdf", testMatch: "e2e/pdf.spec.ts", use: { ...desktop, ...fullChromium } },

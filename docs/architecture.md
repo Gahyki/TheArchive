@@ -794,18 +794,22 @@ Signed in, the header holds the PC status and the Account button, the person
 icon of app.gahyki.com's landing (`web/src/components/AccountPanel.tsx`). Its
 panel shows what app.gahyki.com's Account tab does: the name when there are
 both, the email, the role (Owner or Premium), then Sign out, which reads the
-email. Escape (focus back on the button), a click or tap outside, or focus
-moving to another control closes it. Sign out, in that panel and on the
-refused page, POSTs sign-out, then shows the signed-out page, with the focus
-on its heading and its note announced. While the panel's is out, a polite
-status line under it says "Signing out…", as app.gahyki.com's does, until
-the answer comes. A failed one says why in the panel, in that line's place,
-and the panel stays open, or opens again when focus is on the button or
-nowhere. With focus elsewhere, or a phone's details over the page (which
-make the header inert), it stays closed and only screen readers hear it,
-from the page's live region: "Sign out didn't work." and why. The panel
-scrolls to show the line or the error, when it comes and when the panel
-opens.
+email. Between the role and Sign out, for Tab too, is Back to app.gahyki.com:
+a link to `https://app.gahyki.com/`, in the same tab, with Sign out's button
+look (`busyButtonClass`, `web/src/components/ui.ts`); the CSP doesn't limit
+where links go. While Sign out is out, the link does nothing, dimmed as Sign
+out is: leaving then would cut the sign-out off before its answer clears the
+session cookie. Escape (focus back on the button), a click or tap outside, or
+focus moving to another control closes the panel. Sign out, in that panel and
+on the refused page, POSTs sign-out, then shows the signed-out page, with the
+focus on its heading and its note announced. While the panel's is out, a
+polite status line under it says "Signing out…", as app.gahyki.com's does,
+until the answer comes. A failed one says why in the panel, in that line's
+place, and the panel stays open, or opens again when focus is on the button
+or nowhere. With focus elsewhere, or a phone's details over the page (which
+make the header inert), it stays closed and only screen readers hear it, from
+the page's live region: "Sign out didn't work." and why. The panel scrolls to
+show the line or the error, when it comes and when the panel opens.
 
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
@@ -946,7 +950,10 @@ refuse, so the test leaves those cases out. Unit tests (`npm test`, Node's
 test runner through tsx) are for plain modules; components are covered by
 Playwright in `ui-tests/` against a mock api and store
 (`ui-tests/mock/archive.ts`, Playwright route stubs that parse every answer
-with the contract's schemas).
+with the contract's schemas), in a browser that reaches no address but
+127.0.0.1, not even `localhost`, and uses no proxy, so anything else a spec
+loads has to be a route (`playwright.config.ts`, held by
+`web/tests/playwrightConfig.test.ts`).
 
 ### End-to-end tests
 
