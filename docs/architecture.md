@@ -6,7 +6,7 @@ and Android phones, PDFs and audio; tags for when a thing was made and who is
 in it; and a status that shows whether the owner's machine is on.
 
 The web app and the api deploy to Vercel, at archive.gahyki.com
-(`vercel.json`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
+(`vercel.ts`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
 app.gahyki.com (Accounts and access). File bytes never pass through Vercel:
 browsers send and fetch them straight to and from the store on the owner's
 machine, with short-lived grants the api signs. The store isn't there yet; it runs locally on loopback.
@@ -144,8 +144,16 @@ browser.
 - The web app has a strict CSP (`web/csp.ts`): scripts and styles from self;
   media, images and fetches also from the store's origin once there is a
   store (and images from `data:`, for the page's empty favicon); no frames,
-  objects or workers. The deployed headers (`vercel.json`) have no store
-  yet, so every source is `'self'` (`web/tests/vercelConfig.test.ts`).
+  objects or workers. The deployed headers come from `vercel.ts`, which
+  Vercel runs at build time: they name the store's origin from the
+  `ARCHIVE_STORE_URL` project setting, which must then be the store's https
+  origin with a public host name (`web/deployedStore.ts`, by the same rule
+  as the api, `openapi/cases/store-url.json`). Any other value stops the
+  build with a fixed sentence that never holds the value. Unset, every
+  source is `'self'`. No origin is in the repo
+  (`web/tests/vercelConfig.test.ts`, which loads `vercel.ts` in a fresh
+  Node with a clean env). Not verified on a real deploy (pc-setup.md,
+  section 4).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
   token CSRF is off because this replaces it. The api's two cookies are
@@ -265,7 +273,8 @@ different machines and are updated apart (the store by hand on the owner's
 machine), so each keeps its own copy of the few server pieces both need (the
 JSON error valve, env parsing, the size format, the wire enums), each held to
 its own spec. Shared cases keep the copies in step: `openapi/cases/*.json`
-(`env.json` for the bind address, ports and origins), and `SpecRulesTest`
+(`env.json` for the bind address, ports and origins, `store-url.json` for
+a deployed store URL), and `SpecRulesTest`
 checks the shapes both specs have are the same.
 
 ### Changing dependencies
@@ -306,10 +315,12 @@ templates.
   spec's enums.
 - Rules both sides keep (partial dates and which dates are in the future,
   names, the listing order, which sniffed types fit a declared one, the access
-  rules, how sizes read in messages) run from the same cases:
-  `openapi/cases/*.json`, read by the api's and the store's `ContractTest`,
-  `archive.api.testing.AccessCases` (for `ArchiveAccessTest`) and the web's
-  `web/tests/contract/{cases,access}.test.ts`. Kotlin tests read a group with
+  rules, how sizes read in messages, a deployed store URL) run from the same
+  cases: `openapi/cases/*.json`, read by the api's and the store's
+  `ContractTest`, `archive.api.testing.AccessCases` (for `ArchiveAccessTest`),
+  the api's `ConfigTest` (`store-url.json`) and the web's
+  `web/tests/contract/{cases,access}.test.ts` and
+  `web/tests/deployedStore.test.ts`. Kotlin tests read a group with
   `group("name")` (`archive.api.testing`, `archive.store.testing`), which fails
   on a missing or empty one, and `CasesTest` (openapi) holds each file's
   groups, so a renamed group can't pass by running none.
@@ -418,7 +429,9 @@ For route code:
 - Seams (beans): `AccountResolver` (OIDC when `ARCHIVE_OIDC_ISSUER` is set,
   else local sign-in when set up, else `RefuseEveryone`), `AccessPolicy`
   (`ArchiveAccess`), `GrantIssuer` (`GrantsNotSetUp`, 503 `not_implemented`,
-  without a private key),
+  without a private key, or when the api listens off loopback and the store's
+  URLs aren't public https origins; "Grants are on." in the start log
+  otherwise),
   `StoreClient` (health, complete, blob info, delete; the timeout covers the
   whole call, body included; answers over 64 KiB, redirects and answers that
   aren't the contract are errors, so a field the store adds to an answer
@@ -438,7 +451,14 @@ URL is taken as it is),
 `ARCHIVE_STORE_URL` (as browsers reach the store), `ARCHIVE_STORE_INTERNAL_URL`
 (as the api does), `ARCHIVE_WEB_ORIGINS`, `ARCHIVE_MAX_FILE_BYTES`, and
 sign-in's five (Accounts and access). Bad values stop start-up with a message
-naming the variable, never its value.
+naming the variable, never its value. One mix of good values turns a feature
+off instead, as `ARCHIVE_DEV_ACCOUNT` off loopback does: with `HOST` off
+loopback and `ARCHIVE_GRANT_PRIVATE_KEY` set, `ARCHIVE_STORE_URL` (and
+`ARCHIVE_STORE_INTERNAL_URL` when it differs) must be an https origin with a
+public host name (`EnvValues.isPublicHttpsOrigin`), or grants stay off and one
+ERROR line, `Grants are off: ...`, names the settings. Unset,
+`ARCHIVE_STORE_URL` is a store on the api's own machine, and a grant answer
+would send browsers there.
 
 Database: Flyway SQL migrations in `api/src/main/resources/db/migration`, run
 at start-up, plain SQL through Spring's `JdbcClient` (no ORM). `V1__initial`
@@ -1189,11 +1209,7 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 
 ## Later (no redesign needed)
 
-- The store's origin in the deployed CSP: it can't be in `vercel.json`
-  (the leak guard), so the web's headers must take it from a Vercel setting
-  at build or request time (`vercel.ts`, or a header transform that reads a
-  setting); neither is tried. The status cache moves to a shared KV behind
-  its interface.
+- The status cache moves to a shared KV behind its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
   tunnel. Its `.env` there holds the data dir and the public key only.
