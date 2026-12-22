@@ -364,7 +364,7 @@ async function expectInSight(panel: Locator, line: Locator) {
   expect(sheet.y + sheet.height, "on screen").toBeLessThanOrEqual(SHORT_WINDOW.height);
 }
 
-test("in a window 256 px tall, as a desktop zoomed to 400%, the open panel scrolls Signing out… into sight, then a failed Sign out's error, even with short names", async ({
+test("in a window 256 px tall, as a desktop zoomed to 400%, the open panel scrolls Signing out… into sight, then a failed Sign out's error after a scroll back up, even with short names", async ({
   page,
   archive,
 }) => {
@@ -376,6 +376,10 @@ test("in a window 256 px tall, as a desktop zoomed to 400%, the open panel scrol
   const status = panel.getByRole("status");
   await expect(status).toHaveText(SIGNING_OUT);
   await expectInSight(panel, status);
+  // Back up, the line is under the fold again, where the error comes.
+  await panel.evaluate((node) => node.scrollTo({ top: 0 }));
+  const [sheet, below] = [await boxOf(panel), await boxOf(status)];
+  expect(sheet.y + sheet.height - (below.y + below.height), "Signing out… under the fold").toBeLessThan(16);
   release();
   const alert = panel.getByRole("alert");
   await expect(alert).toHaveText(FAILED);
