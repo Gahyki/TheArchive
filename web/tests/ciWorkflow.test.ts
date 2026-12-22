@@ -279,7 +279,10 @@ function runPins(fails: number, listing = PINNED) {
       `printf '%s' "$PINS_TEST_LISTING" > gradle/verification-metadata.dryrun.xml`,
     ]);
     stub(path.join(bin, "sleep"), [`echo "$1" >> "$PINS_TEST/sleeps"`]);
-    stub(path.join(bin, "cmp"), [`echo cmp >> "$PINS_TEST/cmps"`, `PATH=\${PATH#*:} exec cmp "$@"`]);
+    // By full path: on some machines bash puts other folders ahead of bin in PATH.
+    const cmp = (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, "cmp")).find((file) => existsSync(file));
+    assert.ok(cmp, "cmp is on PATH");
+    stub(path.join(bin, "cmp"), [`echo cmp >> "$PINS_TEST/cmps"`, `exec '${cmp}' "$@"`]);
     const pinsStep = field(steps("native").find((step) => field(step, "name") === "Every dependency is pinned by sha256") ?? "", "run") ?? "";
     const ran = spawnSync("bash", ["-e", "-c", pinsStep], {
       cwd: repo,
