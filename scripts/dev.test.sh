@@ -85,7 +85,9 @@ DATABASE_URL=postgres://u:fake-env-password@127.0.0.1:5432/envdb
 ARCHIVE_DEV_ACCOUNT=owner@example.com:owner
 ARCHIVE_SESSION_SECRET=fake-session-secret
 EOF
-# The shell's own values win over .env's, so none of the test's may come from this shell.
+# The shell's own values win over .env's, so none of the test's may come from this shell. One is
+# set here, as a developer's shell might, so the clearing is tested in every shell.
+export ARCHIVE_STORE_URL=http://127.0.0.1:4399
 while IFS='=' read -r name _; do [ -n "$name" ] && unset "$name"; done < "$repo/.env"
 
 # run <case> <args...>: dev.sh with the stubs, from another dir; the shell exports DATABASE_URL
