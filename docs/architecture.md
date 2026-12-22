@@ -951,8 +951,9 @@ link says the folder isn't here);
 members and signed-out callers refused; the Origin check; a quota refusal
 before a byte is stored; grants signed with another key, changed, or past
 their time; HTML and SVG refused from their bytes. Each e2e test checks every
-answer its pages got, and its page, for the data dir or its name (`watched`
-in `support.ts`; the status spec does the same for its six tabs), and checks
+answer its pages got from the api, the store and the web, and its page, for
+the data dir or its name (`watched` in `support.ts`; the status spec does the
+same for its six tabs), and checks
 the answers it asks for itself (`checked`); a store spec checks the error
 answers too. No e2e spec or helper, nor any `ui-tests` file they import,
 routes a request (`web/tests/e2eSpecs.test.ts`): with any route set,
