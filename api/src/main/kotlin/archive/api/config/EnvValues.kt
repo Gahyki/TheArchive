@@ -78,9 +78,9 @@ object EnvValues {
         Regex("^https://((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?::([0-9]{1,5}))?$")
 
     /**
-     * The store's https origin with a public host name: no IP address, localhost or *.localhost, user, path, query
-     * or fragment (openapi/cases/store-url.json). The web's deploy takes ARCHIVE_STORE_URL by the same rule
-     * (web/deployedStore.ts).
+     * An https origin whose host is a name: no IP address, localhost or *.localhost, user, path, query or fragment
+     * (openapi/cases/store-url.json). The form only, not whether the name is public. The web's deploy takes
+     * ARCHIVE_STORE_URL by the same rule (web/deployedStore.ts).
      */
     fun isPublicHttpsOrigin(url: String): Boolean {
         val match = PUBLIC_HTTPS_ORIGIN.matchEntire(url) ?: return false

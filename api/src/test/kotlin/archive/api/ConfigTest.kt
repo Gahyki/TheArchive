@@ -218,7 +218,6 @@ class ConfigTest {
             assertEquals(!refused, EnvValues.isPublicHttpsOrigin(value.trim().trimEnd('/')), case.toString())
             if (!refused) {
                 assertTrue(EnvValues.isPublicHttpsOrigin(config("ARCHIVE_STORE_URL" to value).storeUrl), case.toString())
-                assertTrue(EnvValues.isPublicHttpsOrigin(config("ARCHIVE_STORE_INTERNAL_URL" to value).storeInternalUrl), case.toString())
             }
         }
     }

@@ -1,7 +1,8 @@
 import { deployedWebHeaders } from "./web/deployedStore.ts";
 
 // What Vercel deploys, run at build time. The ARCHIVE_STORE_URL setting is the only value read: it adds the
-// store's origin to the web's CSP, and unset every source is 'self'. Only `config`: Vercel takes `default` first.
+// store's origin to the web's CSP, and unset every source is 'self'. Only `config`: Vercel's CLI takes `default`
+// first (compile-vercel-config.ts).
 export const config = {
   git: {
     deploymentEnabled: {

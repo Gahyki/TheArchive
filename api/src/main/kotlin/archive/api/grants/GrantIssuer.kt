@@ -104,7 +104,8 @@ object GrantIssuers {
     /**
      * A key that is set but unusable stops the api at start-up; the message names the variable, never the key.
      * Off loopback, a grant answer sends the browser to ARCHIVE_STORE_URL, so grants also need the store's URLs
-     * to be https origins with a public host name: otherwise they stay off, and one ERROR line names the settings.
+     * to be https origins with a host name (EnvValues.isPublicHttpsOrigin): otherwise they stay off, and one ERROR
+     * line names the settings.
      */
     fun fromEnv(
         settings: Settings,
@@ -117,10 +118,11 @@ object GrantIssuers {
         val unsafe = if (AccountResolvers.isLoopbackBind(config.host)) emptyList() else notPublicStoreUrls(config)
         if (unsafe.isNotEmpty()) {
             val what = if (unsafe.size == 1) "isn't an https origin" else "aren't https origins"
+            val unset = if ("ARCHIVE_STORE_URL" in unsafe) " Unset, ARCHIVE_STORE_URL is a store on this machine." else ""
             log(
                 Level.ERROR,
                 "Grants are off: ${Grants.PRIVATE_KEY_ENV} is set and HOST isn't loopback, but ${unsafe.joinToString(" and ")} $what " +
-                    "with a public host name, like https://store.example.com. Unset, ARCHIVE_STORE_URL is a store on this machine.",
+                    "with a public host name, like https://store.example.com.$unset",
             )
             return GrantsNotSetUp
         }

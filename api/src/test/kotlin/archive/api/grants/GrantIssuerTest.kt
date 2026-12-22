@@ -62,9 +62,9 @@ class GrantIssuerTest {
         }
     }
 
-    private fun grantsOffLine(names: String, what: String) =
+    private fun grantsOffLine(names: String, what: String, unset: String = " Unset, ARCHIVE_STORE_URL is a store on this machine.") =
         "Grants are off: ARCHIVE_GRANT_PRIVATE_KEY is set and HOST isn't loopback, but $names $what with a public host name, " +
-            "like https://store.example.com. Unset, ARCHIVE_STORE_URL is a store on this machine."
+            "like https://store.example.com.$unset"
 
     private fun payload(token: String): Map<*, *> =
         tools.jackson.databind.json.JsonMapper.builder().build().readValue(Base64.getUrlDecoder().decode(token.split('.')[1]), Map::class.java)
@@ -160,10 +160,10 @@ class GrantIssuerTest {
     }
 
     @Test
-    fun `off loopback, a different ARCHIVE_STORE_INTERNAL_URL is held to the same rule, and both are named when both fail`() {
+    fun `off loopback, a different ARCHIVE_STORE_INTERNAL_URL is held to the same rule, both are named when both fail, and the note on an unset ARCHIVE_STORE_URL comes only with its name`() {
         val badInternal = "ARCHIVE_STORE_INTERNAL_URL" to "http://bad-store.example.net:4302"
         assertGrantsOff(issuer(config = config("HOST" to "0.0.0.0", "ARCHIVE_STORE_URL" to "https://store.example.com", badInternal)))
-        assertEquals(listOf(Level.ERROR to grantsOffLine("ARCHIVE_STORE_INTERNAL_URL", "isn't an https origin")), logs)
+        assertEquals(listOf(Level.ERROR to grantsOffLine("ARCHIVE_STORE_INTERNAL_URL", "isn't an https origin", unset = "")), logs)
         logs.clear()
         assertGrantsOff(issuer(config = config("HOST" to "0.0.0.0", "ARCHIVE_STORE_URL" to "http://bad-store.example.net", badInternal)))
         assertEquals(listOf(Level.ERROR to grantsOffLine("ARCHIVE_STORE_URL and ARCHIVE_STORE_INTERNAL_URL", "aren't https origins")), logs)

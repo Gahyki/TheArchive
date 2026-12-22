@@ -1,5 +1,5 @@
 {
-  "about": "The deployed ARCHIVE_STORE_URL: the store's https origin with a public host name, after trimming blanks and trailing slashes. The web's build takes only such a value into its CSP and stops on any other (web/deployedStore.ts); the api, off loopback with a grant key, keeps grants off for any other (EnvValues.isPublicHttpsOrigin). origin is what the CSP names. Refused hosts are never store.example.com, so a test can tell the value isn't repeated.",
+  "about": "The deployed ARCHIVE_STORE_URL, after trimming spaces, tabs, line breaks and trailing slashes: an https origin whose host is a name, not an IP address, localhost or *.localhost, with no user, path, query or fragment. The rule checks only this form, not whether the name is public or where it points. The web's build takes only such a value into its CSP and stops on any other (web/deployedStore.ts); the api, off loopback with a grant key, keeps grants off for any other (EnvValues.isPublicHttpsOrigin). origin is what the CSP names. Refused hosts are never store.example.com, so a test can tell the value isn't repeated.",
   "publicHttps": [
     { "value": "https://store.example.com", "origin": "https://store.example.com" },
     { "value": " https://Store.Example.com/ ", "origin": "https://store.example.com" },
@@ -33,6 +33,8 @@
     { "value": "https://bad-store.example.net:", "refused": true },
     { "value": "bad-store.example.net", "refused": true },
     { "value": "javascript:alert(1)", "refused": true },
-    { "value": "not a url", "refused": true }
+    { "value": "not a url", "refused": true },
+    { "value": "\ufeffhttps://bad-store.example.net", "refused": true },
+    { "value": "https://bad-store.example.net\ufeff", "refused": true }
   ]
 }

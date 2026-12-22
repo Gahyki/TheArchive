@@ -146,13 +146,15 @@ browser.
   store (and images from `data:`, for the page's empty favicon); no frames,
   objects or workers. The deployed headers come from `vercel.ts`, which
   Vercel runs at build time: they name the store's origin from the
-  `ARCHIVE_STORE_URL` project setting, which must then be the store's https
-  origin with a public host name (`web/deployedStore.ts`, by the same rule
-  as the api, `openapi/cases/store-url.json`). Any other value stops the
-  build with a fixed sentence that never holds the value. Unset, every
-  source is `'self'`. No origin is in the repo
-  (`web/tests/vercelConfig.test.ts`, which loads `vercel.ts` in a fresh
-  Node with a clean env). Not verified on a real deploy (pc-setup.md,
+  `ARCHIVE_STORE_URL` project setting, which must then be an https origin
+  whose host is a name, not an IP address or localhost, with nothing after
+  it (`web/deployedStore.ts`, by the same rule as the api,
+  `openapi/cases/store-url.json`). Any other value stops the build with a
+  fixed sentence that never holds the value. The rule checks only the
+  form: a name that isn't public, or whose DNS points at a private
+  address, passes. Unset, every source is `'self'`. No origin is in the
+  repo (`web/tests/vercelConfig.test.ts`, which loads `vercel.ts` in a
+  fresh Node with a clean env). Not verified on a real deploy (pc-setup.md,
   section 4).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
@@ -273,8 +275,7 @@ different machines and are updated apart (the store by hand on the owner's
 machine), so each keeps its own copy of the few server pieces both need (the
 JSON error valve, env parsing, the size format, the wire enums), each held to
 its own spec. Shared cases keep the copies in step: `openapi/cases/*.json`
-(`env.json` for the bind address, ports and origins, `store-url.json` for
-a deployed store URL), and `SpecRulesTest`
+(`env.json` for the bind address, ports and origins), and `SpecRulesTest`
 checks the shapes both specs have are the same.
 
 ### Changing dependencies
@@ -430,8 +431,8 @@ For route code:
   else local sign-in when set up, else `RefuseEveryone`), `AccessPolicy`
   (`ArchiveAccess`), `GrantIssuer` (`GrantsNotSetUp`, 503 `not_implemented`,
   without a private key, or when the api listens off loopback and the store's
-  URLs aren't public https origins; "Grants are on." in the start log
-  otherwise),
+  URLs fail `EnvValues.isPublicHttpsOrigin` (below); "Grants are on." in
+  the start log otherwise),
   `StoreClient` (health, complete, blob info, delete; the timeout covers the
   whole call, body included; answers over 64 KiB, redirects and answers that
   aren't the contract are errors, so a field the store adds to an answer
@@ -454,11 +455,11 @@ sign-in's five (Accounts and access). Bad values stop start-up with a message
 naming the variable, never its value. One mix of good values turns a feature
 off instead, as `ARCHIVE_DEV_ACCOUNT` off loopback does: with `HOST` off
 loopback and `ARCHIVE_GRANT_PRIVATE_KEY` set, `ARCHIVE_STORE_URL` (and
-`ARCHIVE_STORE_INTERNAL_URL` when it differs) must be an https origin with a
-public host name (`EnvValues.isPublicHttpsOrigin`), or grants stay off and one
-ERROR line, `Grants are off: ...`, names the settings. Unset,
-`ARCHIVE_STORE_URL` is a store on the api's own machine, and a grant answer
-would send browsers there.
+`ARCHIVE_STORE_INTERNAL_URL` when it differs) must be an https origin whose
+host is a name, not an IP address or localhost (`EnvValues.isPublicHttpsOrigin`,
+the form only), or grants stay off and one ERROR line, `Grants are off: ...`,
+names the settings. Unset, `ARCHIVE_STORE_URL` is a store on loopback, and a
+grant answer would send each browser to its own machine.
 
 Database: Flyway SQL migrations in `api/src/main/resources/db/migration`, run
 at start-up, plain SQL through Spring's `JdbcClient` (no ORM). `V1__initial`

@@ -5,12 +5,13 @@ const PUBLIC_HTTPS_ORIGIN =
   /^https:\/\/((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?::([0-9]{1,5}))?$/;
 
 /**
- * The deployed ARCHIVE_STORE_URL: null when unset or blank, else the store's https origin with a public host
- * name (openapi/cases/store-url.json). Anything else stops the build with a fixed sentence. No new URL() before
- * the check: its error holds the value.
+ * The deployed ARCHIVE_STORE_URL: null when unset or blank, else an https origin whose host is a name, not an IP
+ * address or localhost (openapi/cases/store-url.json); the form only, not whether the name is public. Anything else
+ * stops the build with a fixed sentence. No new URL() before the check: its error holds the value. ASCII blanks
+ * only: the api's trim keeps a BOM, which then stops its start.
  */
 export function deployedStoreUrl(value: string | undefined): string | null {
-  const trimmed = value?.trim() ?? "";
+  const trimmed = value?.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") ?? "";
   if (trimmed === "") {
     return null;
   }

@@ -9,17 +9,23 @@ import archive.grant.Grants
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * The app passes HOST to the sign-in picker and the grant issuer: an api bound
  * off loopback signs nobody in, ARCHIVE_DEV_ACCOUNT or not, and signs no grant
- * while the store's URL is this machine's, though a grant key is set. MOCK
- * starts no server, so nothing listens on 0.0.0.0.
+ * while the store's URL is this machine's, though a grant key is set, which the
+ * app's own logger writes at ERROR. MOCK starts no server, so nothing listens
+ * on 0.0.0.0.
  */
+@ExtendWith(OutputCaptureExtension::class)
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = [
@@ -42,11 +48,17 @@ class OffLoopbackWiringTest(@Autowired private val resolver: AccountResolver, @A
     }
 
     @Test
-    fun `an api bound off loopback with a grant key and no store URL keeps grants off`() {
+    fun `an api bound off loopback with a grant key and no store URL keeps grants off, and its log says so once, at ERROR`(output: CapturedOutput) {
         assertSame(GrantsNotSetUp, grants)
+        val lines = output.all.lines().filter { "Grants are" in it }
+        assertEquals(1, lines.size, lines.joinToString("\n"))
+        assertTrue(GRANTS_OFF.containsMatchIn(lines.single()), lines.single())
     }
 
     companion object {
+        private val GRANTS_OFF =
+            Regex(""" ERROR .* : Grants are off: ARCHIVE_GRANT_PRIVATE_KEY is set and HOST isn't loopback, but ARCHIVE_STORE_URL isn't """)
+
         @JvmStatic
         @DynamicPropertySource
         fun settings(registry: DynamicPropertyRegistry) {

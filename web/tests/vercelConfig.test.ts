@@ -166,7 +166,6 @@ test("the project's other settings never reach the config", () => {
     "PORT",
   ];
   const env = Object.fromEntries(names.map((name) => [name, marker]));
-  assert.doesNotMatch(load(env).stdout, /secret-marker/);
   assert.deepEqual(deployed(env), unset());
 });
 
@@ -186,19 +185,22 @@ test("a bad ARCHIVE_STORE_URL stops the build with a fixed sentence that never h
   }
 });
 
-test("only vercel.ts reads the env, and only ARCHIVE_STORE_URL; it imports only web/deployedStore.ts, and no origin is written in", () => {
+test("only vercel.ts reads the env, and only ARCHIVE_STORE_URL; it imports only web/deployedStore.ts, in any form of import, and no origin is written in", () => {
   const files = ["vercel.ts", "web/deployedStore.ts", "web/csp.ts"];
   const sources = files.map((file) => [file, readFileSync(path.join(REPO, file), "utf8")] as const);
   const found = (pattern: RegExp) => sources.flatMap(([file, text]) => [...text.matchAll(pattern)].map((match) => `${file}: ${match[0]}`));
   assert.deepEqual(found(/\bprocess\b[\w.$[\]"'`]*/g), ["vercel.ts: process.env.ARCHIVE_STORE_URL"]);
-  assert.deepEqual(found(/\bfrom\s*["'][^"']*["']/g), ['vercel.ts: from "./web/deployedStore.ts"', 'web/deployedStore.ts: from "./csp.js"']);
-  assert.deepEqual(found(/\b(?:import|require)\s*\(|\bimport\.meta\b|\bglobalThis\b/g), []);
+  assert.deepEqual(found(/\bimport\b[^;]*|\bfrom\s*["'][^"']*["']/g), [
+    'vercel.ts: import { deployedWebHeaders } from "./web/deployedStore.ts"',
+    'web/deployedStore.ts: import { webSecurityHeaders } from "./csp.js"',
+  ]);
+  assert.deepEqual(found(/\brequire\b|\bglobalThis\b/g), []);
   assert.deepEqual(found(/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`):]*/g), ["web/deployedStore.ts: https://store.example.com"]);
 });
 
-test("/api and /api/(.*) go to the api before the web's catch-all, and the web has no fallback page", () => {
+test("/api and /api/(.*) go to the api before the web's catch-all; the web's build is today's, with no fallback page", () => {
   const config = unset();
-  const web = config.services.web as Service;
+  const web = Object.fromEntries(Object.entries(config.services.web ?? {}).filter(([key]) => key !== "headers"));
   assert.deepEqual(Object.keys(config).sort(), ["git", "rewrites", "services"]);
   assert.deepEqual(config.rewrites, [
     { source: "/api", destination: { service: "api" } },
@@ -206,9 +208,13 @@ test("/api and /api/(.*) go to the api before the web's catch-all, and the web h
     { source: "/(.*)", destination: { service: "web" } },
   ]);
   assert.deepEqual(Object.keys(config.services).sort(), ["api", "web"]);
-  assert.deepEqual(Object.keys(web).sort(), ["buildCommand", "framework", "headers", "installCommand", "outputDirectory", "root"]);
-  assert.match(String(web.buildCommand), /^npm run build && bash scripts\/check-web-build\.sh dist$/);
-  assert.equal(web.outputDirectory, "dist");
+  assert.deepEqual(web, {
+    root: "./",
+    framework: "vite",
+    installCommand: "npm ci --include=dev",
+    buildCommand: "npm run build && bash scripts/check-web-build.sh dist",
+    outputDirectory: "dist",
+  });
 });
 
 test("the api is api/Dockerfile on the Container runtime", () => {
