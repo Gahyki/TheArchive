@@ -42,8 +42,7 @@ expect "nothing in the file runs" "$([ -e "$marker" ] && echo ran || echo none)"
 expect "a line that isn't a pair is named by number, never by its text" "$warnings" "$work/env: line 11 is not KEY=VALUE; skipped"
 
 # The shell's own values win over .env's, so none of the test's may come from this shell.
-unset HOST ARCHIVE_GRANT_PRIVATE_KEY DATABASE_URL ARCHIVE_DEV_ACCOUNT ARCHIVE_OIDC_CLIENT_SECRET ARCHIVE_SESSION_SECRET \
-  ARCHIVE_STORE_URL ARCHIVE_STORE_DATA_DIR ARCHIVE_WEB_PORT
+for pair in "${ENV_FILE[@]}"; do unset "${pair%%=*}"; done
 split_env
 expect "the api gets everything" "${#API_ENV[@]}" "9"
 expect "the store never gets the api's secrets" "$(joined "${STORE_ENV[@]}")" \
