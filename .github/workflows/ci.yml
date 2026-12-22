@@ -220,10 +220,17 @@ jobs:
           cache: npm
       # A signature alone passes an artifact with no sha256 pin. The dry run lists every artifact's sha256,
       # the native image's too with -Pnative, so a difference is one that isn't pinned. From an empty
-      # Gradle home only: a warm one hides some of the BOMs and parent poms it holds.
+      # Gradle home only: a warm one hides some of the BOMs and parent poms it holds. Gradle gives a failed
+      # download 3 tries over 3 s, less than a Maven Central 429 can last, so a failed dry run starts again
+      # twice, from an empty Gradle home again; a missing artifact fails all three.
       - name: Every dependency is pinned by sha256
         run: |
-          ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help
+          for try in 1 2 3; do
+            ./gradlew --no-daemon -q -Pnative --write-verification-metadata sha256 --dry-run help && break
+            [ "$try" -lt 3 ] || exit 1
+            rm -rf "${GRADLE_USER_HOME:?}/caches"
+            sleep $((try * 30))
+          done
           cmp gradle/verification-metadata.dryrun.xml gradle/verification-metadata.xml
       - run: npm ci --no-audit
       - name: Playwright browser
