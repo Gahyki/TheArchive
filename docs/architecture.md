@@ -804,7 +804,8 @@ and the panel stays open, or opens again when focus is on the button or
 nowhere. With focus elsewhere, or a phone's details over the page (which
 make the header inert), it stays closed and only screen readers hear it,
 from the page's live region: "Sign out didn't work." and why. The panel
-opens scrolled to show it.
+scrolls to show the line or the error, when it comes and when the panel
+opens.
 
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,

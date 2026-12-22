@@ -164,7 +164,7 @@ test("while Sign out is out, the status line under it says Signing out… to scr
   release();
   await expect(page.getByText(SIGNING_OUT)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeFocused();
-  await expect(page.locator('[aria-live="polite"]')).toHaveText(SIGNED_OUT_NOTE);
+  await expect(liveRegion(page)).toHaveText(SIGNED_OUT_NOTE);
 });
 
 test("a failed Sign out's error takes the Signing out… line's place, and Sign out again puts the line back in the error's", async ({
@@ -329,22 +329,16 @@ for (const width of [280, 320, 412]) {
     release();
     await expect(panel.getByRole("alert")).toHaveText(FAILED);
 
-    const title = await page.getByRole("heading", { level: 1, name: "Archive" }).boundingBox();
-    const button = await accountButton(page).boundingBox();
-    const chip = await page.locator("[data-pc-state]").boundingBox();
-    if (!title || !button || !chip) {
-      throw new Error("not drawn");
-    }
+    const title = await boxOf(page.getByRole("heading", { level: 1, name: "Archive" }));
+    const button = await boxOf(accountButton(page));
+    const chip = await boxOf(page.locator("[data-pc-state]"));
     expect(Math.abs(title.y + title.height / 2 - (button.y + button.height / 2))).toBeLessThan(4);
     expect(button.width).toBe(44);
     expect((await boxOf(accountButton(page).locator("svg"))).width).toBe(22);
     expect(button.x + button.width).toBeLessThanOrEqual(width - 16);
     expect(chip.y).toBeGreaterThanOrEqual(button.y + button.height);
 
-    const box = await panel.boundingBox();
-    if (!box) {
-      throw new Error("no panel");
-    }
+    const box = await boxOf(panel);
     expect(box.width).toBe(Math.min(288, width - 32));
     expect(box.x).toBeGreaterThanOrEqual(16);
     expect(box.x + box.width).toBeLessThanOrEqual(width - 16);
@@ -359,11 +353,40 @@ for (const width of [280, 320, 412]) {
   });
 }
 
-test("in a window 256 px tall, as a desktop zoomed to 400%, a failed Sign out that opens the panel again shows why in sight, past the longest names", async ({
+/** A window 256 px tall, as a desktop zoomed to 400%. */
+const SHORT_WINDOW = { width: 320, height: 256 };
+
+/** `line` is in sight in the panel, past its padding, and the panel is on screen. */
+async function expectInSight(panel: Locator, line: Locator) {
+  const [sheet, box] = [await boxOf(panel), await boxOf(line)];
+  expect(box.y, "below the panel's top").toBeGreaterThanOrEqual(sheet.y);
+  expect(sheet.y + sheet.height - (box.y + box.height), "above the panel's bottom, past its padding").toBeGreaterThanOrEqual(16);
+  expect(sheet.y + sheet.height, "on screen").toBeLessThanOrEqual(SHORT_WINDOW.height);
+}
+
+test("in a window 256 px tall, as a desktop zoomed to 400%, the open panel scrolls Signing out… into sight, then a failed Sign out's error, even with short names", async ({
   page,
   archive,
 }) => {
-  await page.setViewportSize({ width: 320, height: 256 });
+  await page.setViewportSize(SHORT_WINDOW);
+  archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
+  const panel = await openPanel(page, archive, named);
+  const release = archive.gate("POST", SIGN_OUT);
+  await signOutButton(page).click();
+  const status = panel.getByRole("status");
+  await expect(status).toHaveText(SIGNING_OUT);
+  await expectInSight(panel, status);
+  release();
+  const alert = panel.getByRole("alert");
+  await expect(alert).toHaveText(FAILED);
+  await expectInSight(panel, alert);
+});
+
+test("in a window 256 px tall, as a desktop zoomed to 400%, a failed Sign out's error shows in sight past the longest names when the panel opens again, by itself or by hand after a scroll back up", async ({
+  page,
+  archive,
+}) => {
+  await page.setViewportSize(SHORT_WINDOW);
   archive.fail("POST", SIGN_OUT, 500, "internal", "Down.");
   const panel = await openPanel(page, archive, LONGEST);
   const release = archive.gate("POST", SIGN_OUT);
@@ -373,14 +396,12 @@ test("in a window 256 px tall, as a desktop zoomed to 400%, a failed Sign out th
   release();
   const alert = panel.getByRole("alert");
   await expect(alert).toHaveText(FAILED);
-  const sheet = await panel.boundingBox();
-  const box = await alert.boundingBox();
-  if (!sheet || !box) {
-    throw new Error("not drawn");
-  }
-  expect(box.y, "below the panel's top").toBeGreaterThanOrEqual(sheet.y);
-  expect(sheet.y + sheet.height - (box.y + box.height), "above the panel's bottom, past its padding").toBeGreaterThanOrEqual(16);
-  expect(sheet.y + sheet.height, "on screen").toBeLessThanOrEqual(256);
+  await expectInSight(panel, alert);
+  await panel.evaluate((node) => node.scrollTo({ top: 0 }));
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await accountButton(page).click();
+  await expectInSight(panel, alert);
 });
 
 /** The page's system color `keyword` as computed, as forced colors draw it. */
@@ -428,11 +449,8 @@ test("under forced colors the Account button and its panel are on Canvas, the pe
 test("on a desktop the panel opens under the button, at its right edge", async ({ page, archive, isMobile }) => {
   test.skip(isMobile, "desktop only");
   const panel = await openPanel(page, archive);
-  const button = await accountButton(page).boundingBox();
-  const box = await panel.boundingBox();
-  if (!button || !box) {
-    throw new Error("not drawn");
-  }
+  const button = await boxOf(accountButton(page));
+  const box = await boxOf(panel);
   expect(button.width).toBe(36);
   expect((await boxOf(accountButton(page).locator("svg"))).width).toBe(18);
   expect(box.width).toBe(256);
@@ -461,11 +479,8 @@ test("the panel stays above the page's own layers: where the Uploads panel lies 
   const uploads = page.getByRole("region", { name: "Uploads" });
   await expect(uploads.getByRole("alert")).toBeVisible();
   await accountButton(page).click();
-  const under = await uploads.boundingBox();
-  const button = await signOutButton(page).boundingBox();
-  if (!under || !button) {
-    throw new Error("not drawn");
-  }
+  const under = await boxOf(uploads);
+  const button = await boxOf(signOutButton(page));
   const x = button.x + button.width / 2;
   const y = button.y + button.height / 2;
   expect(x > under.x && x < under.x + under.width && y > under.y && y < under.y + under.height, "the Uploads panel lies under Sign out").toBe(true);

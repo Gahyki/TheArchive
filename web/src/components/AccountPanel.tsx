@@ -60,12 +60,14 @@ export function AccountPanel({ account, signOut }: { account: Account; signOut: 
     }
   }, [unseen, announce]);
 
-  // An error that came while it was closed may sit below a short panel's fold.
+  // The line under Sign out, by role: Signing out…, then a failure's error. Either can sit below a short panel's
+  // fold, when it comes or when the panel opens.
+  const line = signOut.pending ? "status" : signOut.error ? "alert" : null;
   useLayoutEffect(() => {
-    if (open) {
-      panelRef.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: "nearest" });
+    if (open && line) {
+      panelRef.current?.querySelector(`[role="${line}"]`)?.scrollIntoView({ block: "nearest" });
     }
-  }, [open]);
+  }, [open, line]);
 
   useEffect(() => {
     if (!open) {
