@@ -1,4 +1,4 @@
-# The api as a GraalVM native image: vercel.json's api service, on Vercel's Container runtime.
+# The api as a GraalVM native image: vercel.ts's api service, on Vercel's Container runtime.
 # Build from the repo's root: docker build -f api/Dockerfile -t archive-api .
 # The build checks every dependency against gradle/verification-metadata.xml, as the normal one does.
 

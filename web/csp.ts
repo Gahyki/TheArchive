@@ -1,6 +1,6 @@
 /**
- * Response headers for the built web app: vite preview's, with the local store, and vercel.json's,
- * with null (no store yet), which web/tests/vercelConfig.test.ts keeps equal.
+ * Response headers for the built web app: vite preview's, with the local store, and the deployed ones
+ * (vercel.ts, through web/deployedStore.ts), with the ARCHIVE_STORE_URL setting, or null when it is unset.
  * The store is the only other origin the page may reach: for grant-bearing
  * fetches, images and media. PDFs open in a new tab on the store's origin.
  * data: in img-src is for the page's empty favicon.
