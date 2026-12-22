@@ -80,14 +80,12 @@ async function responseText(response: Response): Promise<string> {
   return `${response.url()}\n${headers}\n${body.toString("latin1")}`;
 }
 
-/**
- * Checks every answer any page of the context gets from the api, store or web for the store's data dir; await what it
- * returns. Not Chromium's own chrome: and extension pages (its PDF viewer's), which can still be loading when a spec closes the page.
- */
+/** Checks every answer any page of the context gets (api, store or web) for the store's data dir; await what it returns. */
 export function watchAnswers(context: BrowserContext): () => Promise<void> {
   expect(leakNeedles().length, "ARCHIVE_STORE_DATA_DIR must name the e2e store's data dir").toBeGreaterThan(0);
   const answers: Promise<void>[] = [];
   const onResponse = (response: Response) => {
+    // Only http and https: Chromium's own pages (its PDF viewer's) can still be loading when a spec closes the page.
     if (!/^https?:/.test(response.url())) {
       return;
     }
