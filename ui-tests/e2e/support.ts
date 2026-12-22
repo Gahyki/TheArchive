@@ -80,7 +80,7 @@ async function responseText(response: Response): Promise<string> {
   return `${response.url()}\n${headers}\n${body.toString("latin1")}`;
 }
 
-/** Checks every answer any page of the context gets (api, store or web) for the store's data dir; await what it returns. */
+/** Checks every http(s) answer any page of the context gets (api, store or web) for the store's data dir, until the wait it returns ends; await it. */
 export function watchAnswers(context: BrowserContext): () => Promise<void> {
   expect(leakNeedles().length, "ARCHIVE_STORE_DATA_DIR must name the e2e store's data dir").toBeGreaterThan(0);
   const answers: Promise<void>[] = [];
