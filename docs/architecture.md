@@ -529,11 +529,12 @@ is a fixed sentence; the cause goes to the log. Anything else is 500
 Config (`StoreConfig`, all from env): `HOST`, `ARCHIVE_STORE_PORT` (4302),
 `ARCHIVE_STORE_DATA_DIR` (default `data/store` under the working dir; on the
 owner's machine `<ARCHIVE_STORE_DIR>`, made a store once with
-`java -jar archive-store.jar init`, which writes the `.archive-store` marker;
-the store refuses a folder without it and makes a missing one only for the
-default or a relative path), `ARCHIVE_STORE_MAX_FILE_BYTES` (5 GiB),
-`ARCHIVE_STORE_QUOTA_BYTES` (250 GiB), `ARCHIVE_WEB_ORIGINS`, `FFMPEG_PATH`,
-`ARCHIVE_GRANT_PUBLIC_KEY`. `StoreConfig.toString()` leaves the data dir out.
+`ARCHIVE_STORE_DATA_DIR=<ARCHIVE_STORE_DIR> java -jar archive-store.jar init`,
+which writes the `.archive-store` marker; the store refuses a folder without
+it and makes a missing one only for the default or a relative path),
+`ARCHIVE_STORE_MAX_FILE_BYTES` (5 GiB), `ARCHIVE_STORE_QUOTA_BYTES` (250 GiB),
+`ARCHIVE_WEB_ORIGINS`, `FFMPEG_PATH`, `ARCHIVE_GRANT_PUBLIC_KEY`.
+`StoreConfig.toString()` leaves the data dir out.
 
 | Operation | Method and path | Grant | Grant in | Caller |
 | --- | --- | --- | --- | --- |
@@ -589,14 +590,16 @@ The store never calls the api, and there is no usable timer on Vercel, so the
 api catches up whenever it is already talking to the store (`CatchUp`). It
 saves the derivative state on `view` and on a `complete` retry. It also works
 through two queues: blob deletions (a row in `blob_deletions` until the store
-confirms), and uploads cancelled or expired after their `complete` was asked
-for (a row in `upload_reclaims`: the api asks the store's `complete` again,
-then queues the blob it names for deletion). After a store answer (a View's
-blob info, a `complete`) it sends these a few at a time. Starting an upload,
-deleting files and cancelling an upload whose `complete` was asked for send
-them too, one at a time until the store answers one. Each run starts
-requests for 2 s at most. `Asset.derivative` is therefore a hint; the viewer
-reads the live state from the store's `BlobInfo`.
+confirms), and uploads cancelled, expired or dropped with their folder after
+their `complete` was asked for (a row in `upload_reclaims`: the api asks the
+store's `complete` again, then queues the blob it names for deletion). After
+a store answer (a View's blob info, a `complete`) it sends these a few at a
+time. Starting an upload, deleting files and cancelling an upload whose
+`complete` was asked for send them too. So does deleting a folder that held
+files or such an upload. These send one at a time until the store answers
+one. Each run starts requests for 2 s at most. `Asset.derivative` is
+therefore a hint; the viewer reads the live state from the store's
+`BlobInfo`.
 
 ## Grants
 
