@@ -26,7 +26,7 @@ them in only in files that stay on that machine.
 ```
 browser ── https://archive.gahyki.com (static) and /api (JSON) ──> Vercel ──> Neon Postgres
    │                                                         │
-   │                         health, complete, delete ───────┤
+   │              health, complete, blob info, delete ───────┤
    │                                                         v
    └── bytes, with a grant ──> https://<STORE_HOST> ── tunnel ──> tunnel client (owner's machine)
                                                                          │ 127.0.0.1:4302
@@ -37,8 +37,9 @@ browser ── https://archive.gahyki.com (static) and /api (JSON) ──> Verce
 The bytes skip Vercel because its functions take request bodies of about
 4.5 MB at most, so uploads and playback go from the browser to the store
 directly, with a short grant the api signed. The api still calls the store
-through the tunnel for `/health`, `complete` and deletes, which are small
-JSON calls.
+through the tunnel for `/health`, `complete`, deletes, and a blob's info on
+every View (`GET /blobs/{id}`; after 2 s the View answers without it), which
+are small JSON calls.
 
 ## 1. The data dir
 
@@ -129,7 +130,7 @@ Not verified. What the tunnel must do:
   OPTIONS for the browsers' CORS preflights.
 - Request headers pass as sent: `Authorization`, `Content-Type`
   (`application/offset+octet-stream` on a chunk), `Content-Length`,
-  `Upload-Offset`, `Range`, `Origin`, and the preflight's
+  `Upload-Offset`, `Range`, `If-Range`, `Origin`, and the preflight's
   `Access-Control-Request-Method` and `Access-Control-Request-Headers`. A
   chunk keeps its `Content-Length`: the store refuses one sent without it
   (re-chunked) with 400.
@@ -137,7 +138,7 @@ Not verified. What the tunnel must do:
   `Content-Type` (a file's real type: every answer has `nosniff`),
   `Content-Disposition` (its file name, and an attachment for
   `?download=1`), `Upload-Offset`, `Upload-Length`, `Content-Length`,
-  `Content-Range`, `Accept-Ranges`, the CORS headers and its security
+  `Content-Range`, `Accept-Ranges`, `ETag`, the CORS headers and its security
   headers.
 - Request bodies of at least 8 MiB: the web sends uploads in 8 MiB chunks
   (the store takes up to 64 MiB).

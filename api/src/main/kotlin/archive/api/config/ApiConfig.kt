@@ -11,7 +11,7 @@ data class ApiConfig(
     val databaseUrl: String?,
     /** The store's URL as browsers reach it; goes into grant answers. */
     val storeUrl: String,
-    /** The store's URL as the api reaches it (health, complete, delete). */
+    /** The store's URL as the api reaches it (health, complete, blob info, delete). */
     val storeInternalUrl: String,
     /** Origins allowed to send POST, PUT, PATCH and DELETE. */
     val webOrigins: List<String>,

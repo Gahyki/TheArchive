@@ -11,9 +11,10 @@ fun interface Settings {
 }
 
 /**
- * The store's settings, all from env. On the PC they live only in its own
- * gitignored .env: the data dir and anything else about the machine are never
- * written anywhere else.
+ * The store's settings, all from env; the jar reads no .env file. On the PC
+ * they live only in its own env file there, which its service manager loads:
+ * the data dir and anything else about the machine are never written anywhere
+ * else.
  */
 data class StoreConfig(
     /** The address the store listens on: 127.0.0.1 unless HOST says otherwise. */

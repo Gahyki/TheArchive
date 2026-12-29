@@ -24,9 +24,9 @@ machine, with short-lived grants the api signs. The store isn't there yet; it ru
 ```
 browser ── /api/* (JSON only) ──> api ──> Postgres (folders, assets, tags, uploads)
    │                               │
-   │                               └── small JSON: /health, complete, delete ──┐
-   │                                                                           v
-   └──── bytes, with a grant (Authorization: Bearer, or ?grant=) ────────>  store ──> data dir
+   │                               └── small JSON: /health, complete, blob info, delete ──┐
+   │                                                                                      v
+   └──── bytes, with a grant (Authorization: Bearer, or ?grant=) ───────────────────>  store ──> data dir
 ```
 
 - Metadata is in Postgres (Neon on Vercel; a throwaway `postgres:17-alpine`
@@ -47,8 +47,9 @@ pc, including the path where we store things".
   internal hosts or registries. Use relative paths and the JVM's temp-dir
   APIs (`Files.createTempDirectory`), `mktemp` in scripts.
 - The store's data dir and every other machine-specific setting come only from
-  env (its own gitignored `.env` on that machine). Docs write
-  `<ARCHIVE_STORE_DIR>`.
+  env: on that machine, the store's own env file, which its service manager
+  loads (the jar reads no `.env`; `scripts/dev.sh` loads one for local runs).
+  Docs write `<ARCHIVE_STORE_DIR>`.
 - The store's answers never reveal its paths or the machine: `/health` is
   exactly `{"status":"ok"}`; errors are generic codes and fixed sentences
   (exception messages and ffmpeg output hold paths, so they go only to the
