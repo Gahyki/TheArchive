@@ -4,7 +4,6 @@ import archive.openapi.OpenApiSpec
 import archive.openapi.RequestCheck
 import archive.openapi.SpecClient
 import archive.openapi.SpecResponse
-import archive.store.storeApplication
 import archive.store.contract.AcceptedMime
 import archive.store.contract.BlobInfo
 import archive.store.contract.RenditionName
@@ -16,6 +15,7 @@ import archive.store.grants.GrantVerifier
 import archive.store.service.DiskSpace
 import archive.store.service.Store
 import archive.store.service.StoreTuning
+import archive.store.storeApplication
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext
 import org.springframework.context.ApplicationContextInitializer

@@ -97,8 +97,8 @@ the public key, refuses to start with the private key in its env, and answers
    `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT`. Spring reads more than the
    store's own settings: `SERVER_PORT` moves the store off the 4302 the
    tunnel forwards to, `SPRING_CONFIG_*` can make it read other files (a
-   `.env` too), and `LOGGING_LEVEL_*` can turn back on the loggers that write
-   what callers sent.
+   `.env` too) or skip the jar's own, and `LOGGING_LEVEL_*` can turn back on
+   the loggers that write what callers sent.
    Keep `ARCHIVE_STORE_MAX_FILE_BYTES` the same as the api's
    `ARCHIVE_MAX_FILE_BYTES` (both 5 GiB by default): a file under the api's
    cap but over the store's is refused only once its upload has started. If

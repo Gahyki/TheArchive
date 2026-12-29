@@ -27,8 +27,10 @@ info:
     (browsers load its media from the web app's origin). Answers
     never carry the store's paths or anything about the machine: ids only,
     and generic error messages. CORS allows only ARCHIVE_WEB_ORIGINS, without
-    credentials, and exposes Upload-Offset, Upload-Length, Content-Length,
-    Content-Range and Accept-Ranges.
+    credentials. It allows the request headers Authorization, Content-Type,
+    Range and Upload-Offset (not If-Range: the web's fetches don't send it),
+    and exposes Upload-Offset, Upload-Length, Content-Length, Content-Range
+    and Accept-Ranges (not ETag).
 
     x-caller: the route's main caller (anyone, browser, api).
 servers:

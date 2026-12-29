@@ -9,7 +9,11 @@ import kotlin.system.exitProcess
 @SpringBootApplication(exclude = [UserDetailsServiceAutoConfiguration::class])
 class ArchiveStore
 
-/** The store as served: settings from env and the jar's own application.properties, never from arguments or a file in the working dir. */
+/**
+ * The store as served: settings from env, JVM -D options and the jar's own
+ * application.properties; never from program arguments, and from no other
+ * file, the working dir's included, unless env or -D sets spring.config.*.
+ */
 fun storeApplication(): SpringApplication = SpringApplication(ArchiveStore::class.java).apply {
     setAddCommandLineProperties(false)
     setDefaultProperties(mapOf("spring.config.location" to "classpath:/"))

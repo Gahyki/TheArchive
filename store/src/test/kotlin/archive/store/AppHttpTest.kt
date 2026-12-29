@@ -35,6 +35,11 @@ class AppHttpTest : StoreHttpTest() {
     }
 
     @Test
+    fun `the store starts through main, so it reads only the jar's own settings file`() {
+        assertEquals("classpath:/", context.environment.getProperty("spring.config.location"))
+    }
+
+    @Test
     fun `nothing parses forms or multipart bodies, and there is no built-in user`() {
         assertTrue(context.getBeansOfType(FormContentFilter::class.java).isEmpty())
         assertTrue(context.getBeansOfType(MultipartResolver::class.java).isEmpty())

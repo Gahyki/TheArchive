@@ -50,7 +50,8 @@ pc, including the path where we store things".
   env: on that machine, the store's own env file, which its service manager
   loads (the jar reads no `.env`; `scripts/dev.sh` loads one for local runs).
   The store reads no settings file from its working dir either, only the
-  jar's own (`storeApplication`). Docs write `<ARCHIVE_STORE_DIR>`.
+  jar's own (`storeApplication`); env's `SPRING_CONFIG_*` could change that,
+  so its env file holds none. Docs write `<ARCHIVE_STORE_DIR>`.
 - The store's answers never reveal its paths or the machine: `/health` is
   exactly `{"status":"ok"}`; errors are generic codes and fixed sentences
   (exception messages and ffmpeg output hold paths, so they go only to the
@@ -506,12 +507,14 @@ included, with the api's two exceptions (HTTP/0.9 and `OPTIONS *`). A value
 the firewall refuses once a route reads it (in `Authorization`, `Range`,
 `If-Range` or a query parameter's name) is 400 `invalid_request` and never
 logged, since it may hold a grant. Tomcat's own refusals are 4xx, as in the
-api. CORS allows only `ARCHIVE_WEB_ORIGINS`, never with credentials, and
+api. CORS allows only `ARCHIVE_WEB_ORIGINS`, never with credentials. It
+allows the request headers `Authorization`, `Content-Type`, `Range` and
+`Upload-Offset` (not `If-Range`: the web's fetches don't send it), and
 exposes `Upload-Offset`, `Upload-Length`, `Content-Length`, `Content-Range`
-and `Accept-Ranges`. A request from another origin goes on without CORS
-headers (the browser keeps the answer from that page, as the reference did);
-a refused preflight, and an `Origin` Spring can't read, is 403
-`origin_refused`. Spring's processor catches the error of an `Origin` that
+and `Accept-Ranges` (not `ETag`). A request from another origin goes on
+without CORS headers (the browser keeps the answer from that page, as the
+reference did); a refused preflight, and an `Origin` Spring can't read, is
+403 `origin_refused`. Spring's processor catches the error of an `Origin` that
 isn't a URL, but not the one it throws for an `Origin` on the request's own
 host whose port isn't an int (past 2147483647, or `{x}`), which was a 500 and
 an ERROR on every path; `WebAppCors` reads it first. A preflight's answer

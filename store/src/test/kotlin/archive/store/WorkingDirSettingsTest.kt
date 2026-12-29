@@ -4,7 +4,6 @@ import archive.store.disk.Durable
 import archive.store.testing.TestStore
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -16,10 +15,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.fail
 
-/** The store's own process, started as on the owner's machine, with Spring's settings files in its working dir. */
+/** The store's main in its own process, with only its env, in a working dir holding Spring's settings files. */
 class WorkingDirSettingsTest {
     private val cwd = Files.createTempDirectory("archive-store-cwd-")
     private val dataDir = TestStore.makeDataDir()
@@ -32,12 +30,11 @@ class WorkingDirSettingsTest {
 
     @Test
     fun `serve reads no settings file from its working dir`() {
-        val port = freePort()
-        val ignored = List(3) { freePort() }
+        val (port, rootPort, configPort, profilePort) = generateSequence { freePort() }.distinct().take(4).toList()
         Files.createDirectories(cwd.resolve("config"))
-        Files.writeString(cwd.resolve("application.properties"), "server.port=${ignored[0]}\n")
-        Files.writeString(cwd.resolve("config/application.properties"), "server.port=${ignored[1]}\n")
-        Files.writeString(cwd.resolve("application-default.properties"), "server.port=${ignored[2]}\n")
+        Files.writeString(cwd.resolve("application.properties"), "server.port=$rootPort\n")
+        Files.writeString(cwd.resolve("config/application.properties"), "server.port=$configPort\n")
+        Files.writeString(cwd.resolve("application-default.properties"), "server.port=$profilePort\n")
         val log = cwd.resolve("store.log")
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val process = ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), "archive.store.ArchiveStoreKt")
@@ -58,9 +55,6 @@ class WorkingDirSettingsTest {
             .start()
         try {
             assertEquals(200, healthWithin(port, process, log), Files.readString(log))
-            for (other in ignored) {
-                assertFalse(listening(other), "a working-dir file moved the store to $other")
-            }
         } finally {
             process.destroy()
             if (!process.waitFor(10, TimeUnit.SECONDS)) {
@@ -70,9 +64,6 @@ class WorkingDirSettingsTest {
     }
 
     private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-    private fun listening(port: Int): Boolean =
-        runCatching { Socket(InetAddress.getLoopbackAddress(), port).close() }.isSuccess
 
     private fun healthWithin(port: Int, process: Process, log: Path): Int {
         val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()

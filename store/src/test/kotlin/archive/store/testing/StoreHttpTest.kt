@@ -19,14 +19,16 @@ import java.util.HexFormat
 import kotlin.test.assertFalse
 
 /**
- * Base for store HTTP tests: the real store on a random 127.0.0.1 port, with
- * a fresh data dir in the system temp dir whose name carries a random marker,
- * called through a client that holds every exchange to openapi/store.yaml.
+ * Base for store HTTP tests: the real store as served, started through main
+ * with no args (args run the CLI), on a random 127.0.0.1 port, with a fresh
+ * data dir in the system temp dir whose name carries a random marker, called
+ * through a client that holds every exchange to openapi/store.yaml.
  * Grants are checked by the store's own verifier; a test that wants
  * TestGrants imports TestGrantsConfiguration.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    useMainMethod = SpringBootTest.UseMainMethod.ALWAYS,
     properties = [
         "HOST=127.0.0.1",
         "ARCHIVE_WEB_ORIGINS=${StoreHttpTest.WEB_ORIGIN}",
