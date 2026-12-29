@@ -40,17 +40,12 @@ const SERVED = {
   "Cross-Origin-Opener-Policy": "same-origin",
 };
 
-test("the web's headers on every path are webSecurityHeaders(null), exactly, and the ones archive.gahyki.com already serves", () => {
-  const rules = web.headers ?? [];
-  assert.deepEqual(
-    rules.map((rule) => rule.source),
-    ["/(.*)", "/assets/(.+)"],
-  );
-  const every = rules[0]?.headers ?? [];
+test("the web's header rules are exactly today's: every request gets webSecurityHeaders(null), the headers archive.gahyki.com already serves", () => {
   assert.deepEqual(webSecurityHeaders(null), SERVED);
-  assert.deepEqual(Object.fromEntries(every.map((header) => [header.key, header.value])), SERVED);
-  assert.equal(every.length, Object.keys(SERVED).length);
-  assert.deepEqual(rules[1]?.headers, [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }]);
+  assert.deepEqual(web.headers, [
+    { source: "/(.*)", headers: Object.entries(SERVED).map(([key, value]) => ({ key, value })) },
+    { source: "/assets/(.+)", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+  ]);
 });
 
 test("no header names an origin: only 'self', 'none' and data: are sources", () => {
