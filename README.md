@@ -81,9 +81,10 @@ scripts/dev.sh --preview    # the same, with the built app on :4300 in place of 
 
 Open http://127.0.0.1:4300. The api runs its migrations at start. Files go
 to `data/store` in the repo; for any other folder, set
-`ARCHIVE_STORE_DATA_DIR` and make it a store once with
-`java -jar store/build/libs/archive-store.jar init`. The store and the web
-never get the api's secrets from `.env`.
+`ARCHIVE_STORE_DATA_DIR` in `.env` and make it a store once with
+`ARCHIVE_STORE_DATA_DIR=<ARCHIVE_STORE_DIR> java -jar store/build/libs/archive-store.jar init`
+(the jar reads no `.env`). The store and the web never get the api's secrets
+from `.env`.
 
 The web `scripts/dev.sh` runs is Vite's dev server, for this machine only:
 its pages, imports and error pages show local paths (file names, `/@fs/`

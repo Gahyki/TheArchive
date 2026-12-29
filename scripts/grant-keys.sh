@@ -3,8 +3,8 @@
 # Makes a new Ed25519 key pair for grants: ARCHIVE_GRANT_PRIVATE_KEY for the api and
 # ARCHIVE_GRANT_PUBLIC_KEY for the store, each on one line with literal \n. Prints them as
 # .env lines; --shell prints export lines; --write puts them in ./.env at the repo's root,
-# replacing old ones (the file ends up mode 600). On the owner's PC the store's .env gets
-# only the public key.
+# replacing old ones (the file ends up mode 600). On the owner's PC only the public key goes
+# in the store's env file (docs/pc-setup.md, section 2).
 set -euo pipefail
 
 JAVA=java@temurin-25.0.5+8.0.LTS

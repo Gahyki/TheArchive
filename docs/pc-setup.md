@@ -37,9 +37,10 @@ browser ── https://archive.gahyki.com (static) and /api (JSON) ──> Verce
 The bytes skip Vercel because its functions take request bodies of about
 4.5 MB at most, so uploads and playback go from the browser to the store
 directly, with a short grant the api signed. The api still calls the store
-through the tunnel for `/health`, `complete`, deletes, and a blob's info on
-every View (`GET /blobs/{id}`; after 2 s the View answers without it), which
-are small JSON calls.
+through the tunnel, with small JSON only: `/health`, `complete`, deletes, and
+a blob's info on every View (`GET /blobs/{id}`). Some deletes and `complete`s
+are catch-up work, sent while the api handles other requests
+(`docs/architecture.md`, Keeping Postgres in step with the store).
 
 ## 1. The data dir
 
@@ -70,7 +71,8 @@ the public key, refuses to start with the private key in its env, and answers
 
 1. Java 25 and the store jar: build it with
    `./gradlew --no-daemon :store:bootJar` (`store/build/libs/archive-store.jar`)
-   and copy it to `<APP_DIR>`.
+   and copy it to `<APP_DIR>`. Keep `<APP_DIR>` outside any clone of this
+   repo: `.gitignore` doesn't cover `store.env`.
 2. ffmpeg, optional, for playable copies of videos and for JPEG copies of
    HEIC photos; 8.1 or later, since an older one makes one tile of the tiled
    photos phones save, so those copies fail. On `PATH`, or `FFMPEG_PATH`. The
@@ -91,6 +93,11 @@ the public key, refuses to start with the private key in its env, and answers
    ```
 
    Never `ARCHIVE_GRANT_PRIVATE_KEY`, `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT`.
+   Nor any `SERVER_*`, `SPRING_*` or `LOGGING_*`, nor `TRACE` or `DEBUG`:
+   Spring reads them. `SERVER_PORT` moves the store off the 4302 the tunnel
+   forwards to, `SPRING_CONFIG_*` can make it read other files (a `.env`
+   too), and `LOGGING_LEVEL_*` can turn back on the loggers that write what
+   callers sent.
    Keep `ARCHIVE_STORE_MAX_FILE_BYTES` the same as the api's
    `ARCHIVE_MAX_FILE_BYTES` (both 5 GiB by default): a file under the api's
    cap but over the store's is refused only once its upload has started. If
@@ -101,7 +108,9 @@ the public key, refuses to start with the private key in its env, and answers
    account, from `<APP_DIR>`, with that env file, started at boot, restarted
    when it fails, and only after the data dir's disk is there (if the disk
    comes later the store answers 503 until it does). Its log may name the
-   data dir and ffmpeg's messages; it stays on that machine.
+   data dir and ffmpeg's messages; it stays on that machine. Keep
+   `<APP_DIR>` free of `application.*` files and a `config/` folder: Spring
+   reads those from the working dir too.
 5. Keep the machine's clock synced with the system's time service. The store
    allows 60 s between its clock and the api's when it checks a grant
    (`Grants.CLOCK_TOLERANCE_SECONDS`). A clock more than a minute behind
@@ -145,7 +154,8 @@ Not verified. What the tunnel must do:
 - Slow answers: `complete` reads the whole file before it answers, and the
   api waits 30 s before it says the upload took too long and is kept. A
   tunnel that gives up on a slow answer sooner cuts that short. How long a
-  5 GB video takes there is not measured.
+  5 GB video takes there is not measured. A View waits 2 s for the blob's
+  info, then answers without it.
 - Range requests (video seeking) pass through, nothing is cached and nothing
   is compressed: the store answers `Cache-Control: no-store`, and ranges and
   lengths count the bytes it sends.
@@ -522,4 +532,6 @@ don't go live until you Promote one or undo the rollback
   sign-in. `/health` also answers 503 when the store runs without its data
   dir, where other routes still answer 401; a grant on `/health` would hide
   that one detail, at the cost of a contract change.
-- Whether to put rate limits on the store's hostname at the tunnel.
+- Whether to put rate limits on the store's hostname at the tunnel. A limit
+  by address should allow for the api: its calls for every account come from
+  Vercel, not from each browser.
