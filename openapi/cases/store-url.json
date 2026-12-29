@@ -1,5 +1,5 @@
 {
-  "about": "The deployed ARCHIVE_STORE_URL, after trimming spaces, tabs, line breaks and trailing slashes: an https origin whose host is a name, not an IP address, localhost or *.localhost, with no user, path, query or fragment. The rule checks only this form, not whether the name is public or where it points. The web's build takes only such a value into its CSP and stops on any other (web/deployedStore.ts); the api, off loopback with a grant key, keeps grants off for any other (EnvValues.isPublicHttpsOrigin). origin is what the CSP names. Refused hosts are never store.example.com, so a test can tell the value isn't repeated.",
+  "about": "The deployed ARCHIVE_STORE_URL, after trimming spaces, tabs, line breaks and trailing slashes: an https origin whose host is a name, not an IP address, localhost or *.localhost, with no user, path, query or fragment. The rule checks only this form, not whether the name is public or where it points. The api, off loopback with a grant key, keeps grants off for any other (EnvValues.isPublicHttpsOrigin). origin is the origin the value names. Refused hosts are never store.example.com, so a test can tell the value isn't repeated.",
   "publicHttps": [
     { "value": "https://store.example.com", "origin": "https://store.example.com" },
     { "value": " https://Store.Example.com/ ", "origin": "https://store.example.com" },

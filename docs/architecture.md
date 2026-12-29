@@ -6,7 +6,7 @@ and Android phones, PDFs and audio; tags for when a thing was made and who is
 in it; and a status that shows whether the owner's machine is on.
 
 The web app and the api deploy to Vercel, at archive.gahyki.com
-(`vercel.ts`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
+(`vercel.json`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
 app.gahyki.com (Accounts and access). File bytes never pass through Vercel:
 browsers send and fetch them straight to and from the store on the owner's
 machine, with short-lived grants the api signs. The store isn't there yet; it runs locally on loopback.
@@ -144,18 +144,8 @@ browser.
 - The web app has a strict CSP (`web/csp.ts`): scripts and styles from self;
   media, images and fetches also from the store's origin once there is a
   store (and images from `data:`, for the page's empty favicon); no frames,
-  objects or workers. The deployed headers come from `vercel.ts`, which
-  Vercel runs at build time: they name the store's origin from the
-  `ARCHIVE_STORE_URL` project setting, which must then be an https origin
-  whose host is a name, not an IP address or localhost, with nothing after
-  it (`web/deployedStore.ts`, by the same rule as the api,
-  `openapi/cases/store-url.json`). Any other value stops the build with a
-  fixed sentence that never holds the value. The rule checks only the
-  form: a name that isn't public, or whose DNS points at a private
-  address, passes. Unset, every source is `'self'`. No origin is in the
-  repo (`web/tests/vercelConfig.test.ts`, which loads `vercel.ts` in a
-  fresh Node with a clean env). Not verified on a real deploy (pc-setup.md,
-  section 4).
+  objects or workers. The deployed headers (`vercel.json`) have no store
+  yet, so every source is `'self'` (`web/tests/vercelConfig.test.ts`).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
   token CSRF is off because this replaces it. The api's two cookies are
@@ -316,12 +306,11 @@ templates.
   spec's enums.
 - Rules both sides keep (partial dates and which dates are in the future,
   names, the listing order, which sniffed types fit a declared one, the access
-  rules, how sizes read in messages, a deployed store URL) run from the same
-  cases: `openapi/cases/*.json`, read by the api's and the store's
-  `ContractTest`, `archive.api.testing.AccessCases` (for `ArchiveAccessTest`),
-  the api's `ConfigTest` (`store-url.json`) and the web's
-  `web/tests/contract/{cases,access}.test.ts` and
-  `web/tests/deployedStore.test.ts`. Kotlin tests read a group with
+  rules, how sizes read in messages) run from the same cases:
+  `openapi/cases/*.json`, read by the api's and the store's `ContractTest`,
+  `archive.api.testing.AccessCases` (for `ArchiveAccessTest`) and the web's
+  `web/tests/contract/{cases,access}.test.ts`. `store-url.json` is the api's
+  alone, read by its `ConfigTest`. Kotlin tests read a group with
   `group("name")` (`archive.api.testing`, `archive.store.testing`), which fails
   on a missing or empty one, and `CasesTest` (openapi) holds each file's
   groups, so a renamed group can't pass by running none.
@@ -1262,7 +1251,12 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 
 ## Later (no redesign needed)
 
-- The status cache moves to a shared KV behind its interface.
+- The store's origin in the deployed CSP: it can't be in `vercel.json`
+  (the leak guard), so the web's headers must take it from a Vercel setting
+  at build or request time. A `vercel.ts` whose headers came from a function
+  was refused by Vercel (pc-setup.md, section 4); a header transform that
+  reads a setting is not tried. The status cache moves to a shared KV behind
+  its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
   tunnel. Its env file there holds `HOST` and `ARCHIVE_STORE_PORT`, the data
