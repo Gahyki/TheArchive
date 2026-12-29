@@ -804,11 +804,12 @@ show the line or the error, when it comes and when the panel opens.
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
 and every call to the provider, a read of the role and sign-out's revoke
-included; CI doesn't run it. UNVERIFIED: its HTTPS to app.gahyki.com, and how
-long a call takes when app.gahyki.com's container or database has to start
-first, which a read's 10 s must cover, and so must the 5 s each call gets at
-start and callback (a new instance's first start fetches the discovery
-document too).
+included; CI doesn't run it. Its HTTPS to app.gahyki.com works on Vercel:
+archive.gahyki.com's sign-in reads the discovery document before it redirects
+(seen on 2026-12-29). UNVERIFIED: how long a call takes when app.gahyki.com's
+container or database has to start first, which a read's 10 s must cover, and
+so must the 5 s each call gets at start and callback (a new instance's first
+start fetches the discovery document too).
 
 `AccessPolicy` (`archive.api.access`) is the one place that decides what an
 account can see and do with folders and assets: `admits(account)` and
@@ -1255,10 +1256,12 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 - The status cache moves to a shared KV behind its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
-  tunnel. Its env file there holds `HOST` and `ARCHIVE_STORE_PORT`, the data
-  dir, the public key, `ARCHIVE_WEB_ORIGINS` and the quota, and, if wanted,
-  the per-file cap and `FFMPEG_PATH`; never the private key, `DATABASE_URL`
-  or `ARCHIVE_DEV_ACCOUNT` (pc-setup.md, section 2).
+  tunnel, once the web's headers can take the store's origin (Later, with a
+  new design, below). Its env file there holds `HOST` and
+  `ARCHIVE_STORE_PORT`, the data dir, the public key, `ARCHIVE_WEB_ORIGINS`
+  and the quota, and, if wanted, the per-file cap and `FFMPEG_PATH`; never
+  the private key, `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT` (pc-setup.md,
+  section 2).
   ffmpeg installed there makes playable copies. The steps, with placeholders
   for every machine detail: [pc-setup.md](pc-setup.md).
 

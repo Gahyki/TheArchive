@@ -180,19 +180,21 @@ What the repo sets, in `vercel.json`:
 archive.gahyki.com, built from this `vercel.json`, serves the web with its
 headers and the api's sign-in (seen on 2026-12-29), so both services run on
 Vercel, the api on the Container runtime (both Beta), and `main` deploys.
+That also shows `check-web-build.sh` passing inside Vercel's build (the
+web's build command runs it), and the native image's HTTPS to app.gahyki.com
+(sign-in reads the provider's discovery document before it redirects).
 Not verified on Vercel: that no other branch deploys (the
 `git.deploymentEnabled` pattern; After deploy checks it),
-`check-web-build.sh` inside Vercel's build, the native build on Hobby's
-build machine (2 vCPU, 8 GB, 45 minutes),
+the native build on Hobby's build machine (2 vCPU, 8 GB, 45 minutes),
 whether a build reuses the api image's layers from the one before (the
 Gradle and library layer among them, `docs/architecture.md`, Running and
 checking; its log marks a reused step `--> Using cache`, not BuildKit's
 `CACHED`: look for it on the `gradlew ... downloadNativeDependencies` step of
 a production build that changes only `api/src`),
 checked TLS to Neon from the native image, and Flyway on Neon's pooled URL.
-UNVERIFIED for sign-in: the native image's HTTPS to app.gahyki.com, and how
-long a call takes when TheWeb's container or database has to start first,
-which a role's read must fit in 10 s, and start and callback in 5 s a call.
+UNVERIFIED for sign-in: how long a call takes when TheWeb's container or
+database has to start first, which a role's read must fit in 10 s, and start
+and callback in 5 s a call.
 Checked locally: the image reaches a Postgres with TLS whose certificate
 it trusts and whose name matches, and stops at start when the certificate's
 name is wrong or its CA unknown.
@@ -403,9 +405,9 @@ The api:
 The web:
 
 - `curl -sI $H/` gives 200 and the 5 headers from `vercel.json`, plus
-  Vercel's own. TheWeb's site gets `strict-transport-security:
-  max-age=63072000` from Vercel itself on its static pages (read on
-  2026-12-19), so `vercel.json` sets no HSTS.
+  Vercel's own. `/` gets `strict-transport-security: max-age=63072000`
+  from Vercel itself (read on 2026-12-29, as on TheWeb's static pages), so
+  `vercel.json` sets no HSTS.
 - Once `ARCHIVE_STORE_URL` is set: the CSP names `https://<STORE_HOST>` in
   `img-src`, `media-src` and `connect-src`. If it doesn't, the web's headers
   don't take it yet (Later, step 2, above): unset `ARCHIVE_STORE_URL` and
@@ -415,8 +417,7 @@ The web:
 - `/nope` gives 404 (no fallback, by design).
 - In a browser: "You're not signed in" and Sign in, with no CSP errors in
   the console.
-- Whether `strict-transport-security` is on `/` and on `/api/health`. If `/`
-  lacks it, add it to `web/csp.ts` and `vercel.json`.
+- Whether `strict-transport-security` is on `/api/health`.
 
 Only `main` deploys: push a throwaway branch, check that Deployments shows
 nothing for it, then delete the branch. If a deployment shows up for it,
