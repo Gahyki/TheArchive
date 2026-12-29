@@ -167,20 +167,24 @@ same sitting, so the first time archive.gahyki.com answers, owner and
 premium accounts can sign in. The database stays empty and there is no
 store; the store and the grant key come only after sign-in is verified.
 
-What the repo sets, in `vercel.ts`, which Vercel runs at build time:
+What the repo sets, in `vercel.json`:
 
 - Two services. `web` is the Vite build, checked by
-  `scripts/check-web-build.sh`, with the headers `web/csp.ts` gives for the
-  `ARCHIVE_STORE_URL` setting, or for no store while it is unset
-  (`web/deployedStore.ts`; `web/tests/vercelConfig.test.ts` keeps them
-  equal). That setting is the only one `vercel.ts` reads.
+  `scripts/check-web-build.sh`, with the headers `web/csp.ts` gives when
+  there is no store (`web/tests/vercelConfig.test.ts` keeps the two equal).
   `api` is `api/Dockerfile` on Vercel's Container runtime.
 - `/api` and `/api/...` go to the api; everything else goes to the web. A
   path the web doesn't have is a 404: there is no fallback page.
 - Only `main` deploys, so no preview is ever built.
 
-Not verified on Vercel: services and the Container runtime (both Beta), the
-`git.deploymentEnabled` pattern, `check-web-build.sh` inside Vercel's build,
+archive.gahyki.com, built from this `vercel.json`, serves the web with its
+headers and the api's sign-in (seen on 2026-12-29), so both services run on
+Vercel, the api on the Container runtime (both Beta), and `main` deploys.
+That also shows `check-web-build.sh` passing inside Vercel's build (the
+web's build command runs it), and the native image's HTTPS to app.gahyki.com
+(sign-in reads the provider's discovery document before it redirects).
+Not verified on Vercel: that no other branch deploys (the
+`git.deploymentEnabled` pattern; After deploy checks it),
 the native build on Hobby's build machine (2 vCPU, 8 GB, 45 minutes),
 whether a build reuses the api image's layers from the one before (the
 Gradle and library layer among them, `docs/architecture.md`, Running and
@@ -188,28 +192,18 @@ checking; its log marks a reused step `--> Using cache`, not BuildKit's
 `CACHED`: look for it on the `gradlew ... downloadNativeDependencies` step of
 a production build that changes only `api/src`),
 checked TLS to Neon from the native image, and Flyway on Neon's pooled URL.
-UNVERIFIED for sign-in: the native image's HTTPS to app.gahyki.com, and how
-long a call takes when TheWeb's container or database has to start first,
-which a role's read must fit in 10 s, and start and callback in 5 s a call.
+UNVERIFIED for sign-in: how long a call takes when TheWeb's container or
+database has to start first, which a role's read must fit in 10 s, and start
+and callback in 5 s a call.
 Checked locally: the image reaches a Postgres with TLS whose certificate
 it trusts and whose name matches, and stops at start when the certificate's
 name is wrong or its CA unknown.
 
-`vercel.ts` was checked locally only, compiled and loaded the way Vercel's
-public CLI does it. That CLI, once it finds `vercel.ts`, runs an install at
-the repo root before it compiles the file: the project's Install Command
-when one is set, else its own `npm install`. `vercel.ts` can't set that
-one, only each service's. Not verified on a real build: that Vercel's own
-build does the same, and with which Node (with the repo's `engine-strict`
-and its Node 26 range, npm refuses another Node with `EBADENGINE`); that
-Vercel reads `git.deploymentEnabled` from `vercel.ts` (Vercel's docs show
-it there, https://vercel.com/docs/project-configuration/git-configuration;
-After deploy checks it); and that Production settings reach `vercel.ts`.
-A local `vercel build` also loads the clone's `.env` files before it
-compiles, though not over a value the shell or `vercel pull`'s file under
-`.vercel/` already set, so in a clone whose `.env` has the loopback
-`ARCHIVE_STORE_URL` it would stop there (not tried; no repo script runs
-it).
+For a while a `vercel.ts` took `vercel.json`'s place, with web headers that
+a function gave. It never deployed: Vercel refused it with "The `vercel.ts`
+schema validation failed with the following message:
+`services.web.headers[0]` missing required property `headers`" (seen on
+2026-12-29). So the config is a static `vercel.json` again.
 
 ### Steps
 
@@ -225,15 +219,14 @@ it).
      else. Redeploy TheWeb.
    - `curl -s https://app.gahyki.com/api/oauth2/.well-known/openid-configuration`
      gives a JSON document whose `issuer` is
-     `https://app.gahyki.com/api/oauth2`.
+     `https://app.gahyki.com/api/oauth2` and whose `scopes_supported` lists
+     `profile`. Without `profile`, sign-in still works, but the account
+     panel shows no name.
 2. Merge the PR to `main`.
 3. In Vercel: Add New, Project, import `Gahyki/TheArchive`.
    - Hobby works: the repo belongs to a user, not an organization.
-   - Keep the repo root as Root Directory, and override no build setting,
-     the Install Command included: `vercel.ts` sets each service's install
-     and build. The project's Install Command is only for the install
-     before `vercel.ts` compiles (above); leave it unset unless step 7
-     shows `EBADENGINE`.
+   - Keep the repo root as Root Directory, and override no build setting;
+     `vercel.json` sets them.
    - Importing starts a production build of `main` at once. Its api can't
      answer yet (no `HOST`, `PORT`, database or sign-in settings). That is
      expected, and no domain is attached yet.
@@ -252,24 +245,11 @@ it).
 6. Deployments: Redeploy the production deployment. Vercel applies changed
    settings only to new deployments.
 7. Within the hour (Hobby keeps runtime logs for 1 hour), read the logs:
-   - Build: no `Failed to compile vercel.ts` and no `EBADENGINE` (the
-     CLI logs a compile that works only at debug level, so expect no line
-     for it). Once it finds `vercel.ts`, the public CLI logs
-     `Installing dependencies before config compilation...` while the
-     project's Install Command is unset (set: `Running install command
-     before config compilation...`; set empty: no line); whether Vercel's
-     build does is not verified. Both services built.
-     Note native-image's time and peak memory,
+   - Build: both services built. Note native-image's time and peak memory,
      its `Finished generating 'archive-api' in ...` and `Peak RSS` lines
      (locally, on a large machine: 47 s and 5.85 GB; nothing is measured on
      Vercel). Its `target machine: compatibility` and `set via '-Xmx5g'`
      lines show the build flags took.
-   - If `EBADENGINE` shows in the install before `vercel.ts` compiles:
-     override the project's Install Command with an empty value and
-     Redeploy. The public CLI then skips that install (`vercel.ts` imports
-     no package, so it compiles without one), and each service still runs
-     its own. Not verified: that the dashboard takes an empty value, and
-     that Vercel's build skips it too.
    - Runtime: first open the deployment's own URL with `/api/health` once,
      so a container starts and writes its log. Then: Flyway applied V1 and V2 (`Successfully applied 2
      migrations`), `OpenID Connect sign-in is on.`, `Tomcat started on port
@@ -345,23 +325,23 @@ verified and the store runs behind its tunnel (sections 1 to 3):
    `.git/leak-patterns` (`docs/architecture.md`, Never leak anything about
    the owner's machine), before any file or commit names them, and keep
    both out of PR and issue text.
-2. Set `ARCHIVE_STORE_URL=https://<STORE_HOST>` and
+2. The web's CSP must name the store's origin, and `vercel.json` can't,
+   since the store's host never goes in the repo. Before step 3, the web's
+   headers must take it from a Vercel setting at build or request time
+   (not built; a `vercel.ts` that computed them was refused, above). Until
+   then leave `ARCHIVE_STORE_URL` and `ARCHIVE_GRANT_PRIVATE_KEY` unset:
+   with both set the api turns grants on, but every page's CSP keeps the
+   browser from the store, so uploads and views fail.
+3. Set `ARCHIVE_STORE_URL=https://<STORE_HOST>` and
    `ARCHIVE_GRANT_PRIVATE_KEY` together, Production only, the key
    sensitive: the private half, on Vercel and nowhere else (Keys, below).
    `ARCHIVE_STORE_URL` must be the store's https origin: the tunnel's
-   public host name and nothing after it. Any other value, such as one with
-   a path, query or user, an IP address or localhost, stops the build with
-   `ARCHIVE_STORE_URL must be the store's https origin ...`, which never
-   shows the value. The check reads only the form: a name that isn't
-   public, or whose DNS points at a private address, passes. By Vercel's
-   docs, the domain moves only after a successful deployment
-   (https://vercel.com/docs/deployments), so the site stays on the one
-   before (not tried).
-   With the key but without a good store URL, the api starts with grants
-   off and logs `Grants are off: ...`.
-3. Redeploy. `vercel.ts` reads `ARCHIVE_STORE_URL` only at build time, so a
-   new value takes effect only in a new deployment.
-4. The checks below (After deploy, and section 6).
+   public host name and nothing after it. The api's check reads only the
+   form: a name that isn't public, or whose DNS points at a private
+   address, passes. With the key but without a good store URL, the api
+   starts with grants off and logs `Grants are off: ...`.
+4. Redeploy: Vercel applies changed settings only to new deployments.
+5. The checks below (After deploy, and section 6).
 
 From then on the store's host is public: the CSP on every page, the one
 before sign-in too, names it, so anyone can see whether the machine is on
@@ -424,26 +404,24 @@ The api:
 
 The web:
 
-- `curl -sI $H/` gives 200 and the 5 headers from `vercel.ts`, plus
-  Vercel's own. While `ARCHIVE_STORE_URL` is unset they are the same as
-  before `vercel.ts`: every CSP source is `'self'`. TheWeb's site gets
-  `strict-transport-security: max-age=63072000` from Vercel itself on its
-  static pages (read on 2026-12-19), so `web/csp.ts` sets no HSTS.
+- `curl -sI $H/` gives 200 and the 5 headers from `vercel.json`, plus
+  Vercel's own. `/` gets `strict-transport-security: max-age=63072000`
+  from Vercel itself (read on 2026-12-29, as on TheWeb's static pages), so
+  `vercel.json` sets no HSTS.
 - Once `ARCHIVE_STORE_URL` is set: the CSP names `https://<STORE_HOST>` in
-  `img-src`, `media-src` and `connect-src`, and ends with
-  `upgrade-insecure-requests`.
+  `img-src`, `media-src` and `connect-src`. If it doesn't, the web's headers
+  don't take it yet (Later, step 2, above): unset `ARCHIVE_STORE_URL` and
+  `ARCHIVE_GRANT_PRIVATE_KEY`, and Redeploy.
 - One `/assets/...` file that `index.html` names gives 200 with `immutable`.
 - `/?folder=$U` gives 200 and the same `index.html`.
 - `/nope` gives 404 (no fallback, by design).
 - In a browser: "You're not signed in" and Sign in, with no CSP errors in
   the console.
-- Whether `strict-transport-security` is on `/` and on `/api/health`. If `/`
-  lacks it, add it to `web/csp.ts`; `vercel.ts` takes the headers from
-  there.
+- Whether `strict-transport-security` is on `/api/health`.
 
 Only `main` deploys: push a throwaway branch, check that Deployments shows
 nothing for it, then delete the branch. If a deployment shows up for it,
-Vercel isn't reading `git.deploymentEnabled` from `vercel.ts`, and every
+Vercel isn't reading `git.deploymentEnabled` from `vercel.json`, and every
 branch push builds a Preview, with no settings (the table above). Delete
 that deployment, and turn branch builds off in the project's Git settings
 before pushing another branch (not verified how, for a project with
@@ -532,7 +510,7 @@ don't go live until you Promote one or undo the rollback
 - The quota and the per-file cap (the same cap on the api and the store).
 - How the code gets to the machine, and how Java 25 and ffmpeg are installed.
 - Whether it is fine that anyone can tell when the machine is on. The store's
-  hostname is public: once it is set, the web's CSP names it on every page, the one before
+  hostname is public: once the store is connected, the web's CSP names it on every page, the one before
   sign-in too, and every signed-in browser talks to the store directly. When
   the machine is on, the store answers any request, with or without a grant
   (`/health`, a 401 `grant_refused`, or a 404 for a path it doesn't have);

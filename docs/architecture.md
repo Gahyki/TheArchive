@@ -6,7 +6,7 @@ and Android phones, PDFs and audio; tags for when a thing was made and who is
 in it; and a status that shows whether the owner's machine is on.
 
 The web app and the api deploy to Vercel, at archive.gahyki.com
-(`vercel.ts`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
+(`vercel.json`; [pc-setup.md](pc-setup.md), section 4), with sign-in from
 app.gahyki.com (Accounts and access). File bytes never pass through Vercel:
 browsers send and fetch them straight to and from the store on the owner's
 machine, with short-lived grants the api signs. The store isn't there yet; it runs locally on loopback.
@@ -144,18 +144,9 @@ browser.
 - The web app has a strict CSP (`web/csp.ts`): scripts and styles from self;
   media, images and fetches also from the store's origin once there is a
   store (and images from `data:`, for the page's empty favicon); no frames,
-  objects or workers. The deployed headers come from `vercel.ts`, which
-  Vercel runs at build time: they name the store's origin from the
-  `ARCHIVE_STORE_URL` project setting, which must then be an https origin
-  whose host is a name, not an IP address or localhost, with nothing after
-  it (`web/deployedStore.ts`, by the same rule as the api,
-  `openapi/cases/store-url.json`). Any other value stops the build with a
-  fixed sentence that never holds the value. The rule checks only the
-  form: a name that isn't public, or whose DNS points at a private
-  address, passes. Unset, every source is `'self'`. No origin is in the
-  repo (`web/tests/vercelConfig.test.ts`, which loads `vercel.ts` in a
-  fresh Node with a clean env). Not verified on a real deploy (pc-setup.md,
-  section 4).
+  objects or workers. The deployed headers (`vercel.json`) have no store
+  yet, so no source is an origin: only `'self'`, `'none'` and `data:`
+  (`web/tests/vercelConfig.test.ts`).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
   token CSRF is off because this replaces it. The api's two cookies are
@@ -316,12 +307,11 @@ templates.
   spec's enums.
 - Rules both sides keep (partial dates and which dates are in the future,
   names, the listing order, which sniffed types fit a declared one, the access
-  rules, how sizes read in messages, a deployed store URL) run from the same
-  cases: `openapi/cases/*.json`, read by the api's and the store's
-  `ContractTest`, `archive.api.testing.AccessCases` (for `ArchiveAccessTest`),
-  the api's `ConfigTest` (`store-url.json`) and the web's
-  `web/tests/contract/{cases,access}.test.ts` and
-  `web/tests/deployedStore.test.ts`. Kotlin tests read a group with
+  rules, how sizes read in messages) run from the same cases:
+  `openapi/cases/*.json`, read by the api's and the store's `ContractTest`,
+  `archive.api.testing.AccessCases` (for `ArchiveAccessTest`) and the web's
+  `web/tests/contract/{cases,access}.test.ts`. `store-url.json` is the api's
+  alone, read by its `ConfigTest`. Kotlin tests read a group with
   `group("name")` (`archive.api.testing`, `archive.store.testing`), which fails
   on a missing or empty one, and `CasesTest` (openapi) holds each file's
   groups, so a renamed group can't pass by running none.
@@ -814,11 +804,12 @@ show the line or the error, when it comes and when the panel opens.
 Checked locally on the native image (`scripts/e2e-theweb.sh` with
 `ARCHIVE_E2E_NATIVE=1`, and `ARCHIVE_E2E_SLOW=1`): its RSA, AES-GCM and HMAC,
 and every call to the provider, a read of the role and sign-out's revoke
-included; CI doesn't run it. UNVERIFIED: its HTTPS to app.gahyki.com, and how
-long a call takes when app.gahyki.com's container or database has to start
-first, which a read's 10 s must cover, and so must the 5 s each call gets at
-start and callback (a new instance's first start fetches the discovery
-document too).
+included; CI doesn't run it. Its HTTPS to app.gahyki.com works on Vercel:
+archive.gahyki.com's sign-in reads the discovery document before it redirects
+(seen on 2026-12-29). UNVERIFIED: how long a call takes when app.gahyki.com's
+container or database has to start first, which a read's 10 s must cover, and
+so must the 5 s each call gets at start and callback (a new instance's first
+start fetches the discovery document too).
 
 `AccessPolicy` (`archive.api.access`) is the one place that decides what an
 account can see and do with folders and assets: `admits(account)` and
@@ -922,10 +913,10 @@ a change to one that the cases see fails the other's tests.
   someone asks. A refused caller never causes one.
 - The answer has the state and times only.
 - Sign-in keeps this answer to accounts, not the fact itself: the store's
-  hostname is public (the web's CSP names it on every page), and the store
-  answers anyone while the machine is on (`/health`, or a 401 or 404 on any
-  other path), so the on and off times show to anyone who asks the store
-  (`pc-setup.md`, What the owner decides).
+  hostname is public (once the store is connected, the web's CSP names it on
+  every page), and the store answers anyone while the machine is on
+  (`/health`, or a 401 or 404 on any other path), so the on and off times
+  show to anyone who asks the store (`pc-setup.md`, What the owner decides).
 - One check is one request, with one exception below the api: the JDK's
   HTTP client sends a GET once more when a connection closes before any
   answer. A tunnel answers 502 for a PC that is off, so that doesn't happen
@@ -1265,9 +1256,19 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 - The status cache moves to a shared KV behind its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
-  tunnel. Its env file there holds `HOST` and `ARCHIVE_STORE_PORT`, the data
-  dir, the public key, `ARCHIVE_WEB_ORIGINS` and the quota, and, if wanted,
-  the per-file cap and `FFMPEG_PATH`; never the private key, `DATABASE_URL`
-  or `ARCHIVE_DEV_ACCOUNT` (pc-setup.md, section 2).
+  tunnel, once the web's headers can take the store's origin (Later, with a
+  new design, below). Its env file there holds `HOST` and
+  `ARCHIVE_STORE_PORT`, the data dir, the public key, `ARCHIVE_WEB_ORIGINS`
+  and the quota, and, if wanted, the per-file cap and `FFMPEG_PATH`; never
+  the private key, `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT` (pc-setup.md,
+  section 2).
   ffmpeg installed there makes playable copies. The steps, with placeholders
   for every machine detail: [pc-setup.md](pc-setup.md).
+
+## Later, with a new design
+
+- The store's origin in the deployed CSP: it can't be in `vercel.json`
+  (the leak guard), so the web's headers must take it from a Vercel setting
+  at build or request time. A `vercel.ts` whose headers came from a function
+  was refused by Vercel (pc-setup.md, section 4); a header transform that
+  reads a setting is not tried.

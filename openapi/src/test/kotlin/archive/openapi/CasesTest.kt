@@ -68,11 +68,11 @@ class CasesTest {
     }
 
     @Test
-    fun `every store URL case has a value and either the origin it names or a refusal`() {
+    fun `every store URL case has a value, and refused only as true`() {
         for (case in file("store-url.json").path("publicHttps").values()) {
             assertTrue(case.path("value").isString, case.toString())
             assertTrue(
-                case.propertyNames().toSet() == setOf("value", "origin") && case.path("origin").isString ||
+                case.propertyNames().toSet() == setOf("value") ||
                     case.propertyNames().toSet() == setOf("value", "refused") && case.path("refused").asBoolean(false),
                 case.toString(),
             )
