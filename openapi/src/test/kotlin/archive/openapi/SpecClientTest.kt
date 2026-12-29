@@ -110,7 +110,7 @@ class SpecClientTest {
 
     @Test
     fun `file bytes with no Content-Type fail the test`() {
-        val headers = mapOf("Accept-Ranges" to "bytes", "Content-Disposition" to "inline; filename=\"a.jpg\"")
+        val headers = mapOf("Accept-Ranges" to "bytes", "Content-Disposition" to "inline; filename=\"a.jpg\"", "ETag" to "\"$blobId-original-4\"")
         answer(200, "jpeg", headers + ("Content-Type" to "image/jpeg"))
         assertEquals("jpeg", store.get("/blobs/$blobId/original").text)
         answer(200, "jpeg", headers)

@@ -247,12 +247,18 @@ paths:
           in: header
           required: false
           schema: { type: string }
+        - name: If-Range
+          in: header
+          required: false
+          description: Range applies only while this is the rendition's ETag; otherwise the answer is the whole rendition.
+          schema: { type: string }
       responses:
         "200":
           description: The whole rendition.
           headers:
             Accept-Ranges: { $ref: "#/components/headers/AcceptRanges" }
             Content-Disposition: { $ref: "#/components/headers/ContentDisposition" }
+            ETag: { $ref: "#/components/headers/ETag" }
           content:
             "*/*":
               schema: { type: string, contentMediaType: application/octet-stream }
@@ -261,6 +267,7 @@ paths:
           headers:
             Accept-Ranges: { $ref: "#/components/headers/AcceptRanges" }
             Content-Disposition: { $ref: "#/components/headers/ContentDisposition" }
+            ETag: { $ref: "#/components/headers/ETag" }
             Content-Range:
               required: true
               schema: { type: string, pattern: "^bytes [0-9]+-[0-9]+/[0-9]+$" }
@@ -319,6 +326,9 @@ components:
     ContentDisposition:
       required: true
       schema: { type: string, pattern: "^(inline|attachment); filename=" }
+    ETag:
+      required: true
+      schema: { type: string, pattern: '^"[0-9a-f]{32}-(original|display|poster)-[0-9]+"$' }
   responses:
     BadRequest:
       description: The request doesn't fit the contract (invalid_request).

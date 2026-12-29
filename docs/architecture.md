@@ -49,10 +49,8 @@ pc, including the path where we store things".
 - The store's data dir and every other machine-specific setting come only from
   env: on that machine, the store's own env file, which its service manager
   loads (the jar reads no `.env`; `scripts/dev.sh` loads one for local runs).
-  Spring would also read settings files in the store's working dir
-  (`application*`, `config/`), so on that machine it holds only the jar and
-  that env file ([pc-setup.md](pc-setup.md), section 2). Docs write
-  `<ARCHIVE_STORE_DIR>`.
+  The store reads no settings file from its working dir either, only the
+  jar's own (`storeApplication`). Docs write `<ARCHIVE_STORE_DIR>`.
 - The store's answers never reveal its paths or the machine: `/health` is
   exactly `{"status":"ok"}`; errors are generic codes and fixed sentences
   (exception messages and ffmpeg output hold paths, so they go only to the

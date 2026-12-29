@@ -4,7 +4,7 @@ import archive.openapi.OpenApiSpec
 import archive.openapi.RequestCheck
 import archive.openapi.SpecClient
 import archive.openapi.SpecResponse
-import archive.store.ArchiveStore
+import archive.store.storeApplication
 import archive.store.contract.AcceptedMime
 import archive.store.contract.BlobInfo
 import archive.store.contract.RenditionName
@@ -17,7 +17,6 @@ import archive.store.service.DiskSpace
 import archive.store.service.Store
 import archive.store.service.StoreTuning
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
-import org.springframework.boot.SpringApplication
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext
 import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
@@ -154,8 +153,7 @@ class TestStore private constructor(val dir: Path, val options: Options, private
                 "ARCHIVE_GRANT_PRIVATE_KEY" to "",
                 "ARCHIVE_GRANT_PUBLIC_KEY" to "",
             ) + options.env
-            val app = SpringApplication(ArchiveStore::class.java)
-            app.setAddCommandLineProperties(false)
+            val app = storeApplication()
             app.addInitializers(
                 ApplicationContextInitializer<ConfigurableApplicationContext> { context ->
                     context.environment.propertySources.addFirst(MapPropertySource("test-store", properties))

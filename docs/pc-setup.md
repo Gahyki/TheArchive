@@ -109,9 +109,8 @@ the public key, refuses to start with the private key in its env, and answers
    account, from `<APP_DIR>`, with that env file, started at boot, restarted
    when it fails, and only after the data dir's disk is there (if the disk
    comes later the store answers 503 until it does). Its log may name the
-   data dir and ffmpeg's messages; it stays on that machine. Keep nothing in
-   `<APP_DIR>` but the jar and `store.env`: Spring reads settings from files
-   in the working dir too (`application*`, `config/`).
+   data dir and ffmpeg's messages; it stays on that machine. It reads no
+   settings file from `<APP_DIR>`, only its env.
 5. Keep the machine's clock synced with the system's time service. The store
    allows 60 s between its clock and the api's when it checks a grant
    (`Grants.CLOCK_TOLERANCE_SECONDS`). A clock more than a minute behind

@@ -468,6 +468,7 @@ class RecoveryHttpTest {
             val mountPoint = Files.createDirectory(root.resolve("mnt"))
             val refused = kotlin.runCatching { DataDir.open(mountPoint, createIfMissing = true) }.exceptionOrNull()
             assertTrue(refused?.message.orEmpty().contains("isn't an Archive store"), refused.toString())
+            assertTrue(refused?.message.orEmpty().endsWith("run java -jar archive-store.jar init with ARCHIVE_STORE_DATA_DIR set to it"), refused.toString())
             assertEquals(emptyList(), Durable.list(mountPoint))
             assertTrue(kotlin.runCatching { DataDir.open(root.resolve("nowhere"), createIfMissing = false) }.isFailure)
             assertFalse(Files.exists(root.resolve("nowhere")))
