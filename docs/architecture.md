@@ -145,7 +145,8 @@ browser.
   media, images and fetches also from the store's origin once there is a
   store (and images from `data:`, for the page's empty favicon); no frames,
   objects or workers. The deployed headers (`vercel.json`) have no store
-  yet, so every source is `'self'` (`web/tests/vercelConfig.test.ts`).
+  yet, so no source is an origin: only `'self'`, `'none'` and `data:`
+  (`web/tests/vercelConfig.test.ts`).
 - CSRF: every POST, PUT, PATCH and DELETE to the api needs exactly one
   `Origin` from `ARCHIVE_WEB_ORIGINS` (403 `origin_refused`). Spring Security's
   token CSRF is off because this replaces it. The api's two cookies are
@@ -911,10 +912,10 @@ a change to one that the cases see fails the other's tests.
   someone asks. A refused caller never causes one.
 - The answer has the state and times only.
 - Sign-in keeps this answer to accounts, not the fact itself: the store's
-  hostname is public (the web's CSP names it on every page), and the store
-  answers anyone while the machine is on (`/health`, or a 401 or 404 on any
-  other path), so the on and off times show to anyone who asks the store
-  (`pc-setup.md`, What the owner decides).
+  hostname is public (once the store is connected, the web's CSP names it on
+  every page), and the store answers anyone while the machine is on
+  (`/health`, or a 401 or 404 on any other path), so the on and off times
+  show to anyone who asks the store (`pc-setup.md`, What the owner decides).
 - One check is one request, with one exception below the api: the JDK's
   HTTP client sends a GET once more when a connection closes before any
   answer. A tunnel answers 502 for a PC that is off, so that doesn't happen
@@ -1251,12 +1252,7 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
 
 ## Later (no redesign needed)
 
-- The store's origin in the deployed CSP: it can't be in `vercel.json`
-  (the leak guard), so the web's headers must take it from a Vercel setting
-  at build or request time. A `vercel.ts` whose headers came from a function
-  was refused by Vercel (pc-setup.md, section 4); a header transform that
-  reads a setting is not tried. The status cache moves to a shared KV behind
-  its interface.
+- The status cache moves to a shared KV behind its interface.
 - The owner's machine runs the store on a normal JVM, bound to 127.0.0.1, with
   an outbound-only tunnel to it; `ARCHIVE_STORE_URL` on Vercel names the
   tunnel. Its env file there holds `HOST` and `ARCHIVE_STORE_PORT`, the data
@@ -1265,3 +1261,11 @@ moved to a test of the same subject (`tests/api/*` to `api/src/test`,
   or `ARCHIVE_DEV_ACCOUNT` (pc-setup.md, section 2).
   ffmpeg installed there makes playable copies. The steps, with placeholders
   for every machine detail: [pc-setup.md](pc-setup.md).
+
+## Later, with a new design
+
+- The store's origin in the deployed CSP: it can't be in `vercel.json`
+  (the leak guard), so the web's headers must take it from a Vercel setting
+  at build or request time. A `vercel.ts` whose headers came from a function
+  was refused by Vercel (pc-setup.md, section 4); a header transform that
+  reads a setting is not tried.

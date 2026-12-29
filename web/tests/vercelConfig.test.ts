@@ -30,15 +30,26 @@ test("vercel.json is the only Vercel config file: Vercel refused a vercel.ts who
   );
 });
 
-test("the web's headers on every path are webSecurityHeaders(null), exactly", () => {
+// archive.gahyki.com's headers on /, besides Vercel's own, read on 2026-12-29.
+const SERVED = {
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+};
+
+test("the web's headers on every path are webSecurityHeaders(null), exactly, and the ones archive.gahyki.com already serves", () => {
   const rules = web.headers ?? [];
   assert.deepEqual(
     rules.map((rule) => rule.source),
     ["/(.*)", "/assets/(.+)"],
   );
   const every = rules[0]?.headers ?? [];
-  assert.deepEqual(Object.fromEntries(every.map((header) => [header.key, header.value])), webSecurityHeaders(null));
-  assert.equal(every.length, Object.keys(webSecurityHeaders(null)).length);
+  assert.deepEqual(webSecurityHeaders(null), SERVED);
+  assert.deepEqual(Object.fromEntries(every.map((header) => [header.key, header.value])), SERVED);
+  assert.equal(every.length, Object.keys(SERVED).length);
   assert.deepEqual(rules[1]?.headers, [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }]);
 });
 
@@ -85,7 +96,8 @@ test("with a store, its origin is a source for images, media and fetches only; a
   }
 });
 
-test("/api and /api/(.*) go to the api before the web's catch-all, and the web has no fallback page", () => {
+test("/api and /api/(.*) go to the api before the web's catch-all; the web's build is today's, with no fallback page", () => {
+  const build = Object.fromEntries(Object.entries(web).filter(([key]) => key !== "headers"));
   assert.deepEqual(Object.keys(config).sort(), ["$schema", "git", "rewrites", "services"]);
   assert.deepEqual(config.rewrites, [
     { source: "/api", destination: { service: "api" } },
@@ -93,9 +105,13 @@ test("/api and /api/(.*) go to the api before the web's catch-all, and the web h
     { source: "/(.*)", destination: { service: "web" } },
   ]);
   assert.deepEqual(Object.keys(config.services).sort(), ["api", "web"]);
-  assert.deepEqual(Object.keys(web).sort(), ["buildCommand", "framework", "headers", "installCommand", "outputDirectory", "root"]);
-  assert.match(String(web.buildCommand), /^npm run build && bash scripts\/check-web-build\.sh dist$/);
-  assert.equal(web.outputDirectory, "dist");
+  assert.deepEqual(build, {
+    root: "./",
+    framework: "vite",
+    installCommand: "npm ci --include=dev",
+    buildCommand: "npm run build && bash scripts/check-web-build.sh dist",
+    outputDirectory: "dist",
+  });
 });
 
 test("the api is api/Dockerfile on the Container runtime", () => {

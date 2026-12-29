@@ -177,9 +177,13 @@ What the repo sets, in `vercel.json`:
   path the web doesn't have is a 404: there is no fallback page.
 - Only `main` deploys, so no preview is ever built.
 
-Not verified on Vercel: services and the Container runtime (both Beta), the
-`git.deploymentEnabled` pattern, `check-web-build.sh` inside Vercel's build,
-the native build on Hobby's build machine (2 vCPU, 8 GB, 45 minutes),
+archive.gahyki.com, built from this `vercel.json`, serves the web with its
+headers and the api's sign-in (seen on 2026-12-29), so both services run on
+Vercel, the api on the Container runtime (both Beta), and `main` deploys.
+Not verified on Vercel: that no other branch deploys (the
+`git.deploymentEnabled` pattern; After deploy checks it),
+`check-web-build.sh` inside Vercel's build, the native build on Hobby's
+build machine (2 vCPU, 8 GB, 45 minutes),
 whether a build reuses the api image's layers from the one before (the
 Gradle and library layer among them, `docs/architecture.md`, Running and
 checking; its log marks a reused step `--> Using cache`, not BuildKit's
@@ -193,11 +197,11 @@ Checked locally: the image reaches a Postgres with TLS whose certificate
 it trusts and whose name matches, and stops at start when the certificate's
 name is wrong or its CA unknown.
 
-A `vercel.ts` in its place, whose web headers came from a function,
-never deployed: Vercel refused it with "The `vercel.ts`
+For a while a `vercel.ts` took `vercel.json`'s place, with web headers that
+a function gave. It never deployed: Vercel refused it with "The `vercel.ts`
 schema validation failed with the following message:
-`services.web.headers[0]` missing required property `headers`"
-(2026-12-29). So the config is static `vercel.json` again.
+`services.web.headers[0]` missing required property `headers`" (seen on
+2026-12-29). So the config is a static `vercel.json` again.
 
 ### Steps
 
@@ -213,7 +217,9 @@ schema validation failed with the following message:
      else. Redeploy TheWeb.
    - `curl -s https://app.gahyki.com/api/oauth2/.well-known/openid-configuration`
      gives a JSON document whose `issuer` is
-     `https://app.gahyki.com/api/oauth2`.
+     `https://app.gahyki.com/api/oauth2` and whose `scopes_supported` lists
+     `profile`. Without `profile`, sign-in still works, but the account
+     panel shows no name.
 2. Merge the PR to `main`.
 3. In Vercel: Add New, Project, import `Gahyki/TheArchive`.
    - Hobby works: the repo belongs to a user, not an organization.
@@ -318,7 +324,7 @@ verified and the store runs behind its tunnel (sections 1 to 3):
    the owner's machine), before any file or commit names them, and keep
    both out of PR and issue text.
 2. The web's CSP must name the store's origin, and `vercel.json` can't,
-   since the store's host never goes in the repo. So first the web's
+   since the store's host never goes in the repo. Before step 3, the web's
    headers must take it from a Vercel setting at build or request time
    (not built; a `vercel.ts` that computed them was refused, above). Until
    then leave `ARCHIVE_STORE_URL` and `ARCHIVE_GRANT_PRIVATE_KEY` unset:
@@ -400,6 +406,10 @@ The web:
   Vercel's own. TheWeb's site gets `strict-transport-security:
   max-age=63072000` from Vercel itself on its static pages (read on
   2026-12-19), so `vercel.json` sets no HSTS.
+- Once `ARCHIVE_STORE_URL` is set: the CSP names `https://<STORE_HOST>` in
+  `img-src`, `media-src` and `connect-src`. If it doesn't, the web's headers
+  don't take it yet (Later, step 2, above): unset `ARCHIVE_STORE_URL` and
+  `ARCHIVE_GRANT_PRIVATE_KEY`, and Redeploy.
 - One `/assets/...` file that `index.html` names gives 200 with `immutable`.
 - `/?folder=$U` gives 200 and the same `index.html`.
 - `/nope` gives 404 (no fallback, by design).
@@ -499,7 +509,7 @@ don't go live until you Promote one or undo the rollback
 - The quota and the per-file cap (the same cap on the api and the store).
 - How the code gets to the machine, and how Java 25 and ffmpeg are installed.
 - Whether it is fine that anyone can tell when the machine is on. The store's
-  hostname is public: once it is set, the web's CSP names it on every page, the one before
+  hostname is public: once the store is connected, the web's CSP names it on every page, the one before
   sign-in too, and every signed-in browser talks to the store directly. When
   the machine is on, the store answers any request, with or without a grant
   (`/health`, a 401 `grant_refused`, or a 404 for a path it doesn't have);
