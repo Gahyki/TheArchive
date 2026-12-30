@@ -82,7 +82,10 @@ object DataDir {
     fun check(dir: Path): StorePaths {
         val paths = StorePaths(dir)
         if (!Files.isDirectory(paths.root)) {
-            throw DataDirException("${paths.root} doesn't exist. Make it a store first: run java -jar archive-store.jar init with ARCHIVE_STORE_DATA_DIR set to it")
+            throw DataDirException(
+                "${paths.root} doesn't exist. If its disk isn't mounted, mount it; " +
+                    "for a new store, run java -jar archive-store.jar init with ARCHIVE_STORE_DATA_DIR set to it",
+            )
         }
         if (Records.readMarker(paths.marker()).valueOrNull() == null) {
             throw DataDirException(

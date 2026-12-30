@@ -50,8 +50,9 @@ pc, including the path where we store things".
   env: on that machine, the store's own env file, which its service manager
   loads (the jar reads no `.env`; `scripts/dev.sh` loads one for local runs).
   The store reads no settings file from its working dir either, only the
-  jar's own (`storeApplication`); env's `SPRING_CONFIG_*` could change that,
-  so its env file holds none. Docs write `<ARCHIVE_STORE_DIR>`.
+  jar's own (`storeApplication`); env's `SPRING_CONFIG_*` or `LOGGING_CONFIG`
+  could change that, so its env file holds neither. Docs write
+  `<ARCHIVE_STORE_DIR>`.
 - The store's answers never reveal its paths or the machine: `/health` is
   exactly `{"status":"ok"}`; errors are generic codes and fixed sentences
   (exception messages and ffmpeg output hold paths, so they go only to the

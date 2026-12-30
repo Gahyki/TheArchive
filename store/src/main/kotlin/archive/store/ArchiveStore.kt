@@ -12,7 +12,8 @@ class ArchiveStore
 /**
  * The store as served: settings from env, JVM -D options and the jar's own
  * application.properties; never from program arguments, and from no other
- * file, the working dir's included, unless env or -D sets spring.config.*.
+ * file, the working dir's included, unless env or -D names one
+ * (spring.config.*, logging.config).
  */
 fun storeApplication(): SpringApplication = SpringApplication(ArchiveStore::class.java).apply {
     setAddCommandLineProperties(false)
