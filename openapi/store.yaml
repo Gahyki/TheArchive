@@ -4,7 +4,8 @@ info:
   version: 0.1.0
   description: |
     The file store on the owner's PC. Browsers send and fetch bytes here
-    directly; the api only sends small JSON (complete, delete, health).
+    directly; the api only sends small JSON (health, complete, blob info,
+    delete).
 
     Every route but /health needs a grant the api signed (x-grant: its
     action), for the id in the path. Grants ride in "Authorization: Bearer
@@ -29,7 +30,7 @@ info:
     credentials, and exposes Upload-Offset, Upload-Length, Content-Length,
     Content-Range and Accept-Ranges.
 
-    x-caller: who calls the route (anyone, browser, api).
+    x-caller: the route's main caller (anyone, browser, api).
 servers:
   - url: http://127.0.0.1:4302
     description: Local store (loopback only)

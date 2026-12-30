@@ -11,9 +11,12 @@ fun interface Settings {
 }
 
 /**
- * The store's settings, all from env. On the PC they live only in its own
- * gitignored .env: the data dir and anything else about the machine are never
- * written anywhere else.
+ * The store's settings, all from env; the jar reads no .env file. On the PC
+ * they live only in its own env file, which its service manager loads; the
+ * data dir and anything else about the machine never leave that machine.
+ * Through Spring, serve would also read settings files in its working dir
+ * (application*, config/), so on the PC that dir holds only the jar and the
+ * env file.
  */
 data class StoreConfig(
     /** The address the store listens on: 127.0.0.1 unless HOST says otherwise. */

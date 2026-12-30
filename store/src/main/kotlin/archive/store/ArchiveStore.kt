@@ -9,7 +9,7 @@ import kotlin.system.exitProcess
 @SpringBootApplication(exclude = [UserDetailsServiceAutoConfiguration::class])
 class ArchiveStore
 
-/** serve (the default), init or info; every setting, the data dir included, comes from env only. */
+/** serve (the default), init or info; settings come from env, never from arguments (see StoreConfig). */
 fun main(args: Array<String>) {
     if (args.isEmpty() || args.contentEquals(arrayOf("serve"))) {
         SpringApplication(ArchiveStore::class.java).apply { setAddCommandLineProperties(false) }.run()

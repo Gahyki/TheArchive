@@ -26,7 +26,7 @@ them in only in files that stay on that machine.
 ```
 browser ── https://archive.gahyki.com (static) and /api (JSON) ──> Vercel ──> Neon Postgres
    │                                                         │
-   │                         health, complete, delete ───────┤
+   │              health, complete, blob info, delete ───────┤
    │                                                         v
    └── bytes, with a grant ──> https://<STORE_HOST> ── tunnel ──> tunnel client (owner's machine)
                                                                          │ 127.0.0.1:4302
@@ -37,8 +37,10 @@ browser ── https://archive.gahyki.com (static) and /api (JSON) ──> Verce
 The bytes skip Vercel because its functions take request bodies of about
 4.5 MB at most, so uploads and playback go from the browser to the store
 directly, with a short grant the api signed. The api still calls the store
-through the tunnel for `/health`, `complete` and deletes, which are small
-JSON calls.
+through the tunnel, with small JSON only: `/health`, `complete`, deletes, and
+a blob's info on every View (`GET /blobs/{id}`). Some deletes and `complete`s
+are catch-up work, sent while the api handles other requests
+(`docs/architecture.md`, Keeping Postgres in step with the store).
 
 ## 1. The data dir
 
@@ -69,7 +71,8 @@ the public key, refuses to start with the private key in its env, and answers
 
 1. Java 25 and the store jar: build it with
    `./gradlew --no-daemon :store:bootJar` (`store/build/libs/archive-store.jar`)
-   and copy it to `<APP_DIR>`.
+   and copy it to `<APP_DIR>`. Keep `<APP_DIR>` outside any clone of this
+   repo: `.gitignore` doesn't cover `store.env`.
 2. ffmpeg, optional, for playable copies of videos and for JPEG copies of
    HEIC photos; 8.1 or later, since an older one makes one tile of the tiled
    photos phones save, so those copies fail. On `PATH`, or `FFMPEG_PATH`. The
@@ -89,7 +92,13 @@ the public key, refuses to start with the private key in its env, and answers
    # ARCHIVE_STORE_MAX_FILE_BYTES=5368709120
    ```
 
-   Never `ARCHIVE_GRANT_PRIVATE_KEY`, `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT`.
+   Nothing else goes in it but `FFMPEG_PATH`, if ffmpeg isn't on the
+   service's `PATH` (step 2). Never `ARCHIVE_GRANT_PRIVATE_KEY`,
+   `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT`. Spring reads more than the
+   store's own settings: `SERVER_PORT` moves the store off the 4302 the
+   tunnel forwards to, `SPRING_CONFIG_*` can make it read other files (a
+   `.env` too), and `LOGGING_LEVEL_*` can turn back on the loggers that write
+   what callers sent.
    Keep `ARCHIVE_STORE_MAX_FILE_BYTES` the same as the api's
    `ARCHIVE_MAX_FILE_BYTES` (both 5 GiB by default): a file under the api's
    cap but over the store's is refused only once its upload has started. If
@@ -100,7 +109,9 @@ the public key, refuses to start with the private key in its env, and answers
    account, from `<APP_DIR>`, with that env file, started at boot, restarted
    when it fails, and only after the data dir's disk is there (if the disk
    comes later the store answers 503 until it does). Its log may name the
-   data dir and ffmpeg's messages; it stays on that machine.
+   data dir and ffmpeg's messages; it stays on that machine. Keep nothing in
+   `<APP_DIR>` but the jar and `store.env`: Spring reads settings from files
+   in the working dir too (`application*`, `config/`).
 5. Keep the machine's clock synced with the system's time service. The store
    allows 60 s between its clock and the api's when it checks a grant
    (`Grants.CLOCK_TOLERANCE_SECONDS`). A clock more than a minute behind
@@ -129,7 +140,7 @@ Not verified. What the tunnel must do:
   OPTIONS for the browsers' CORS preflights.
 - Request headers pass as sent: `Authorization`, `Content-Type`
   (`application/offset+octet-stream` on a chunk), `Content-Length`,
-  `Upload-Offset`, `Range`, `Origin`, and the preflight's
+  `Upload-Offset`, `Range`, `If-Range`, `Origin`, and the preflight's
   `Access-Control-Request-Method` and `Access-Control-Request-Headers`. A
   chunk keeps its `Content-Length`: the store refuses one sent without it
   (re-chunked) with 400.
@@ -137,14 +148,15 @@ Not verified. What the tunnel must do:
   `Content-Type` (a file's real type: every answer has `nosniff`),
   `Content-Disposition` (its file name, and an attachment for
   `?download=1`), `Upload-Offset`, `Upload-Length`, `Content-Length`,
-  `Content-Range`, `Accept-Ranges`, the CORS headers and its security
+  `Content-Range`, `Accept-Ranges`, `ETag`, the CORS headers and its security
   headers.
 - Request bodies of at least 8 MiB: the web sends uploads in 8 MiB chunks
   (the store takes up to 64 MiB).
 - Slow answers: `complete` reads the whole file before it answers, and the
   api waits 30 s before it says the upload took too long and is kept. A
   tunnel that gives up on a slow answer sooner cuts that short. How long a
-  5 GB video takes there is not measured.
+  5 GB video takes there is not measured. A View waits 2 s for the blob's
+  info, then answers without it.
 - Range requests (video seeking) pass through, nothing is cached and nothing
   is compressed: the store answers `Cache-Control: no-store`, and ranges and
   lengths count the bytes it sends.
@@ -521,4 +533,6 @@ don't go live until you Promote one or undo the rollback
   sign-in. `/health` also answers 503 when the store runs without its data
   dir, where other routes still answer 401; a grant on `/health` would hide
   that one detail, at the cost of a contract change.
-- Whether to put rate limits on the store's hostname at the tunnel.
+- Whether to put rate limits on the store's hostname at the tunnel. A limit
+  by address should allow for the api: its calls for every account come from
+  Vercel, not from each browser.

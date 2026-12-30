@@ -24,9 +24,9 @@ machine, with short-lived grants the api signs. The store isn't there yet; it ru
 ```
 browser ── /api/* (JSON only) ──> api ──> Postgres (folders, assets, tags, uploads)
    │                               │
-   │                               └── small JSON: /health, complete, delete ──┐
-   │                                                                           v
-   └──── bytes, with a grant (Authorization: Bearer, or ?grant=) ────────>  store ──> data dir
+   │                               └── small JSON: /health, complete, blob info, delete ──┐
+   │                                                                                      v
+   └──── bytes, with a grant (Authorization: Bearer, or ?grant=) ───────────────────>  store ──> data dir
 ```
 
 - Metadata is in Postgres (Neon on Vercel; a throwaway `postgres:17-alpine`
@@ -47,7 +47,11 @@ pc, including the path where we store things".
   internal hosts or registries. Use relative paths and the JVM's temp-dir
   APIs (`Files.createTempDirectory`), `mktemp` in scripts.
 - The store's data dir and every other machine-specific setting come only from
-  env (its own gitignored `.env` on that machine). Docs write
+  env: on that machine, the store's own env file, which its service manager
+  loads (the jar reads no `.env`; `scripts/dev.sh` loads one for local runs).
+  Spring would also read settings files in the store's working dir
+  (`application*`, `config/`), so on that machine it holds only the jar and
+  that env file ([pc-setup.md](pc-setup.md), section 2). Docs write
   `<ARCHIVE_STORE_DIR>`.
 - The store's answers never reveal its paths or the machine: `/health` is
   exactly `{"status":"ok"}`; errors are generic codes and fixed sentences
@@ -526,11 +530,12 @@ is a fixed sentence; the cause goes to the log. Anything else is 500
 Config (`StoreConfig`, all from env): `HOST`, `ARCHIVE_STORE_PORT` (4302),
 `ARCHIVE_STORE_DATA_DIR` (default `data/store` under the working dir; on the
 owner's machine `<ARCHIVE_STORE_DIR>`, made a store once with
-`java -jar archive-store.jar init`, which writes the `.archive-store` marker;
-the store refuses a folder without it and makes a missing one only for the
-default or a relative path), `ARCHIVE_STORE_MAX_FILE_BYTES` (5 GiB),
-`ARCHIVE_STORE_QUOTA_BYTES` (250 GiB), `ARCHIVE_WEB_ORIGINS`, `FFMPEG_PATH`,
-`ARCHIVE_GRANT_PUBLIC_KEY`. `StoreConfig.toString()` leaves the data dir out.
+`ARCHIVE_STORE_DATA_DIR=<ARCHIVE_STORE_DIR> java -jar archive-store.jar init`,
+which writes the `.archive-store` marker; the store refuses a folder without
+it and makes a missing one only for the default or a relative path),
+`ARCHIVE_STORE_MAX_FILE_BYTES` (5 GiB), `ARCHIVE_STORE_QUOTA_BYTES` (250 GiB),
+`ARCHIVE_WEB_ORIGINS`, `FFMPEG_PATH`, `ARCHIVE_GRANT_PUBLIC_KEY`.
+`StoreConfig.toString()` leaves the data dir out.
 
 | Operation | Method and path | Grant | Grant in | Caller |
 | --- | --- | --- | --- | --- |
@@ -539,7 +544,7 @@ default or a relative path), `ARCHIVE_STORE_MAX_FILE_BYTES` (5 GiB),
 | uploadChunk | PATCH /uploads/{uploadId} | upload | header | browser |
 | uploadAbort | DELETE /uploads/{uploadId} | upload | header | browser |
 | uploadComplete | POST /uploads/{uploadId}/complete | complete | header | api |
-| blobInfo | GET /blobs/{blobId} | view | header | browser |
+| blobInfo | GET /blobs/{blobId} | view | header | browser (and the api, on each View) |
 | blobRendition | GET /blobs/{blobId}/{rendition} | view | header or `?grant=` | browser |
 | blobDelete | DELETE /blobs/{blobId} | delete | header | api |
 
@@ -583,11 +588,19 @@ What the store does (the reference's behaviour; see the spec for each status):
 ### Keeping Postgres in step with the store
 
 The store never calls the api, and there is no usable timer on Vercel, so the
-api catches up whenever it is already talking to the store: the derivative
-state on `view` and on a `complete` retry, and pending blob deletions (a row
-in `blob_deletions` until the store confirms) a few at a time after any store
-answer. `Asset.derivative` is therefore a hint; the viewer reads the live
-state from the store's `BlobInfo`.
+api catches up whenever it is already talking to the store (`CatchUp`). It
+saves the derivative state on `view` and on a `complete` retry. It also works
+through two queues: blob deletions (a row in `blob_deletions` until the store
+confirms), and uploads cancelled, expired or dropped with their folder after
+their `complete` was asked for (a row in `upload_reclaims`: the api asks the
+store's `complete` again, then queues the blob it names for deletion). After
+a store answer (a View's blob info, a `complete`) it sends these a few at a
+time. Starting an upload, deleting files and cancelling an upload whose
+`complete` was asked for send them too. So does deleting a folder that held
+files or such an upload. These send one at a time until the store answers
+one. Each run starts requests for 2 s at most. `Asset.derivative` is
+therefore a hint; the viewer reads the live state from the store's
+`BlobInfo`.
 
 ## Grants
 
@@ -598,7 +611,7 @@ checks every request. One action, one id, a short expiry:
 | --- | --- | --- | --- |
 | upload | uploadId, folderId, size, mime | 60 min | browser sends chunks; renewed for long uploads |
 | complete | uploadId | 2 min | api finishes the upload |
-| view | assetId, blobId, filename | 30 min | browser reads info and renditions |
+| view | assetId, blobId, filename | 30 min | browser reads info and renditions; api reads info on each View |
 | delete | blobId | 2 min | api deletes the blob |
 
 Plus `iss` `archive-api`, `aud` `archive-store`, `sub` (the account), `jti`
