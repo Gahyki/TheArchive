@@ -98,7 +98,10 @@ class CliTest {
         assertEquals(2, cli("format").code)
         val missing = cli("info", dataDir = root.resolve("nowhere"))
         assertEquals(1, missing.code)
-        assertContains(missing.err, "doesn't exist")
+        assertContains(
+            missing.err,
+            "doesn't exist. If its disk isn't mounted, mount it; for a new store, run java -jar archive-store.jar init with ARCHIVE_STORE_DATA_DIR set to it",
+        )
         assertTrue(!Files.exists(root.resolve("nowhere")))
     }
 

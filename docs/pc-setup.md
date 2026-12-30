@@ -97,8 +97,8 @@ the public key, refuses to start with the private key in its env, and answers
    `DATABASE_URL` or `ARCHIVE_DEV_ACCOUNT`. Spring reads more than the
    store's own settings: `SERVER_PORT` moves the store off the 4302 the
    tunnel forwards to, `SPRING_CONFIG_*` can make it read other files (a
-   `.env` too), and `LOGGING_LEVEL_*` can turn back on the loggers that write
-   what callers sent.
+   `.env` too) or skip the jar's own, and `LOGGING_LEVEL_*` can turn back on
+   the loggers that write what callers sent.
    Keep `ARCHIVE_STORE_MAX_FILE_BYTES` the same as the api's
    `ARCHIVE_MAX_FILE_BYTES` (both 5 GiB by default): a file under the api's
    cap but over the store's is refused only once its upload has started. If
@@ -109,9 +109,10 @@ the public key, refuses to start with the private key in its env, and answers
    account, from `<APP_DIR>`, with that env file, started at boot, restarted
    when it fails, and only after the data dir's disk is there (if the disk
    comes later the store answers 503 until it does). Its log may name the
-   data dir and ffmpeg's messages; it stays on that machine. Keep nothing in
-   `<APP_DIR>` but the jar and `store.env`: Spring reads settings from files
-   in the working dir too (`application*`, `config/`).
+   data dir and ffmpeg's messages; it stays on that machine. Keep only the
+   jar and `store.env` in `<APP_DIR>`: a `public/`, `static/` or
+   `src/main/webapp/` folder there becomes Tomcat's document root, and Tomcat
+   opens any jar in its `WEB-INF/lib`.
 5. Keep the machine's clock synced with the system's time service. The store
    allows 60 s between its clock and the api's when it checks a grant
    (`Grants.CLOCK_TOLERANCE_SECONDS`). A clock more than a minute behind

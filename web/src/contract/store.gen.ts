@@ -295,6 +295,7 @@ export interface components {
         UploadLength: number;
         AcceptRanges: "bytes";
         ContentDisposition: string;
+        ETag: string;
     };
     pathItems: never;
 }
@@ -568,6 +569,8 @@ export interface operations {
             };
             header?: {
                 Range?: string;
+                /** @description Range applies only while this is the rendition's ETag; otherwise the answer is the whole rendition. */
+                "If-Range"?: string;
             };
             path: {
                 blobId: components["parameters"]["BlobId"];
@@ -582,6 +585,7 @@ export interface operations {
                 headers: {
                     "Accept-Ranges": components["headers"]["AcceptRanges"];
                     "Content-Disposition": components["headers"]["ContentDisposition"];
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -593,6 +597,7 @@ export interface operations {
                 headers: {
                     "Accept-Ranges": components["headers"]["AcceptRanges"];
                     "Content-Disposition": components["headers"]["ContentDisposition"];
+                    ETag: components["headers"]["ETag"];
                     "Content-Range": string;
                     [name: string]: unknown;
                 };
